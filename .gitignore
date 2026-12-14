@@ -1,0 +1,22 @@
+# Python virtual environments & bytecode
+backend/.venv/
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Runtime SQLite database, uploads & generated student crops
+backend/data/
+*.db
+
+# Large ONNX weights (auto-downloaded into backend/models/ on first run)
+backend/models/*.onnx
+
+# Node dependencies & built bundle
+frontend/node_modules/
+frontend/dist/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.log
