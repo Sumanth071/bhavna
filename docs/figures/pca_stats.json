@@ -1,0 +1,695 @@
+{
+  "resnet50": {
+    "raw_dim": 2176,
+    "n_components": 24,
+    "retained_variance": 95.31,
+    "curve": [
+      {
+        "components": 1,
+        "variance_pct": 34.31
+      },
+      {
+        "components": 2,
+        "variance_pct": 55.21
+      },
+      {
+        "components": 3,
+        "variance_pct": 63.95
+      },
+      {
+        "components": 4,
+        "variance_pct": 68.88
+      },
+      {
+        "components": 5,
+        "variance_pct": 73.24
+      },
+      {
+        "components": 6,
+        "variance_pct": 77.03
+      },
+      {
+        "components": 7,
+        "variance_pct": 80.1
+      },
+      {
+        "components": 8,
+        "variance_pct": 82.5
+      },
+      {
+        "components": 9,
+        "variance_pct": 84.28
+      },
+      {
+        "components": 10,
+        "variance_pct": 85.82
+      },
+      {
+        "components": 11,
+        "variance_pct": 87.06
+      },
+      {
+        "components": 12,
+        "variance_pct": 88.11
+      },
+      {
+        "components": 13,
+        "variance_pct": 89.03
+      },
+      {
+        "components": 14,
+        "variance_pct": 89.88
+      },
+      {
+        "components": 15,
+        "variance_pct": 90.59
+      },
+      {
+        "components": 16,
+        "variance_pct": 91.27
+      },
+      {
+        "components": 17,
+        "variance_pct": 91.93
+      },
+      {
+        "components": 18,
+        "variance_pct": 92.53
+      },
+      {
+        "components": 19,
+        "variance_pct": 93.11
+      },
+      {
+        "components": 20,
+        "variance_pct": 93.63
+      },
+      {
+        "components": 21,
+        "variance_pct": 94.09
+      },
+      {
+        "components": 22,
+        "variance_pct": 94.52
+      },
+      {
+        "components": 23,
+        "variance_pct": 94.92
+      },
+      {
+        "components": 24,
+        "variance_pct": 95.31
+      },
+      {
+        "components": 25,
+        "variance_pct": 95.69
+      },
+      {
+        "components": 26,
+        "variance_pct": 96.04
+      },
+      {
+        "components": 27,
+        "variance_pct": 96.37
+      },
+      {
+        "components": 28,
+        "variance_pct": 96.67
+      },
+      {
+        "components": 29,
+        "variance_pct": 96.95
+      },
+      {
+        "components": 30,
+        "variance_pct": 97.23
+      },
+      {
+        "components": 31,
+        "variance_pct": 97.47
+      },
+      {
+        "components": 32,
+        "variance_pct": 97.71
+      },
+      {
+        "components": 33,
+        "variance_pct": 97.92
+      },
+      {
+        "components": 34,
+        "variance_pct": 98.12
+      },
+      {
+        "components": 35,
+        "variance_pct": 98.3
+      },
+      {
+        "components": 36,
+        "variance_pct": 98.47
+      },
+      {
+        "components": 37,
+        "variance_pct": 98.64
+      },
+      {
+        "components": 38,
+        "variance_pct": 98.78
+      },
+      {
+        "components": 39,
+        "variance_pct": 98.92
+      },
+      {
+        "components": 40,
+        "variance_pct": 99.06
+      },
+      {
+        "components": 41,
+        "variance_pct": 99.18
+      },
+      {
+        "components": 42,
+        "variance_pct": 99.3
+      },
+      {
+        "components": 43,
+        "variance_pct": 99.4
+      },
+      {
+        "components": 44,
+        "variance_pct": 99.49
+      },
+      {
+        "components": 45,
+        "variance_pct": 99.57
+      },
+      {
+        "components": 46,
+        "variance_pct": 99.65
+      },
+      {
+        "components": 47,
+        "variance_pct": 99.72
+      },
+      {
+        "components": 48,
+        "variance_pct": 99.78
+      },
+      {
+        "components": 49,
+        "variance_pct": 99.82
+      },
+      {
+        "components": 50,
+        "variance_pct": 99.86
+      },
+      {
+        "components": 51,
+        "variance_pct": 99.9
+      },
+      {
+        "components": 52,
+        "variance_pct": 99.93
+      },
+      {
+        "components": 53,
+        "variance_pct": 99.96
+      },
+      {
+        "components": 54,
+        "variance_pct": 99.98
+      },
+      {
+        "components": 55,
+        "variance_pct": 100.0
+      },
+      {
+        "components": 56,
+        "variance_pct": 100.0
+      }
+    ]
+  },
+  "vgg16": {
+    "raw_dim": 4224,
+    "n_components": 26,
+    "retained_variance": 95.26,
+    "curve": [
+      {
+        "components": 1,
+        "variance_pct": 33.33
+      },
+      {
+        "components": 2,
+        "variance_pct": 53.2
+      },
+      {
+        "components": 3,
+        "variance_pct": 61.93
+      },
+      {
+        "components": 4,
+        "variance_pct": 67.17
+      },
+      {
+        "components": 5,
+        "variance_pct": 71.76
+      },
+      {
+        "components": 6,
+        "variance_pct": 75.52
+      },
+      {
+        "components": 7,
+        "variance_pct": 78.51
+      },
+      {
+        "components": 8,
+        "variance_pct": 80.91
+      },
+      {
+        "components": 9,
+        "variance_pct": 82.65
+      },
+      {
+        "components": 10,
+        "variance_pct": 84.18
+      },
+      {
+        "components": 11,
+        "variance_pct": 85.51
+      },
+      {
+        "components": 12,
+        "variance_pct": 86.74
+      },
+      {
+        "components": 13,
+        "variance_pct": 87.74
+      },
+      {
+        "components": 14,
+        "variance_pct": 88.61
+      },
+      {
+        "components": 15,
+        "variance_pct": 89.43
+      },
+      {
+        "components": 16,
+        "variance_pct": 90.2
+      },
+      {
+        "components": 17,
+        "variance_pct": 90.86
+      },
+      {
+        "components": 18,
+        "variance_pct": 91.5
+      },
+      {
+        "components": 19,
+        "variance_pct": 92.09
+      },
+      {
+        "components": 20,
+        "variance_pct": 92.63
+      },
+      {
+        "components": 21,
+        "variance_pct": 93.13
+      },
+      {
+        "components": 22,
+        "variance_pct": 93.61
+      },
+      {
+        "components": 23,
+        "variance_pct": 94.07
+      },
+      {
+        "components": 24,
+        "variance_pct": 94.5
+      },
+      {
+        "components": 25,
+        "variance_pct": 94.89
+      },
+      {
+        "components": 26,
+        "variance_pct": 95.26
+      },
+      {
+        "components": 27,
+        "variance_pct": 95.62
+      },
+      {
+        "components": 28,
+        "variance_pct": 95.97
+      },
+      {
+        "components": 29,
+        "variance_pct": 96.28
+      },
+      {
+        "components": 30,
+        "variance_pct": 96.59
+      },
+      {
+        "components": 31,
+        "variance_pct": 96.88
+      },
+      {
+        "components": 32,
+        "variance_pct": 97.14
+      },
+      {
+        "components": 33,
+        "variance_pct": 97.39
+      },
+      {
+        "components": 34,
+        "variance_pct": 97.63
+      },
+      {
+        "components": 35,
+        "variance_pct": 97.86
+      },
+      {
+        "components": 36,
+        "variance_pct": 98.05
+      },
+      {
+        "components": 37,
+        "variance_pct": 98.24
+      },
+      {
+        "components": 38,
+        "variance_pct": 98.41
+      },
+      {
+        "components": 39,
+        "variance_pct": 98.58
+      },
+      {
+        "components": 40,
+        "variance_pct": 98.75
+      },
+      {
+        "components": 41,
+        "variance_pct": 98.9
+      },
+      {
+        "components": 42,
+        "variance_pct": 99.04
+      },
+      {
+        "components": 43,
+        "variance_pct": 99.17
+      },
+      {
+        "components": 44,
+        "variance_pct": 99.29
+      },
+      {
+        "components": 45,
+        "variance_pct": 99.4
+      },
+      {
+        "components": 46,
+        "variance_pct": 99.5
+      },
+      {
+        "components": 47,
+        "variance_pct": 99.59
+      },
+      {
+        "components": 48,
+        "variance_pct": 99.67
+      },
+      {
+        "components": 49,
+        "variance_pct": 99.74
+      },
+      {
+        "components": 50,
+        "variance_pct": 99.8
+      },
+      {
+        "components": 51,
+        "variance_pct": 99.85
+      },
+      {
+        "components": 52,
+        "variance_pct": 99.9
+      },
+      {
+        "components": 53,
+        "variance_pct": 99.94
+      },
+      {
+        "components": 54,
+        "variance_pct": 99.97
+      },
+      {
+        "components": 55,
+        "variance_pct": 100.0
+      },
+      {
+        "components": 56,
+        "variance_pct": 100.0
+      }
+    ]
+  },
+  "sface": {
+    "raw_dim": 128,
+    "n_components": 22,
+    "retained_variance": 95.3,
+    "curve": [
+      {
+        "components": 1,
+        "variance_pct": 34.03
+      },
+      {
+        "components": 2,
+        "variance_pct": 54.81
+      },
+      {
+        "components": 3,
+        "variance_pct": 63.75
+      },
+      {
+        "components": 4,
+        "variance_pct": 68.93
+      },
+      {
+        "components": 5,
+        "variance_pct": 73.52
+      },
+      {
+        "components": 6,
+        "variance_pct": 77.59
+      },
+      {
+        "components": 7,
+        "variance_pct": 80.78
+      },
+      {
+        "components": 8,
+        "variance_pct": 83.34
+      },
+      {
+        "components": 9,
+        "variance_pct": 85.18
+      },
+      {
+        "components": 10,
+        "variance_pct": 86.72
+      },
+      {
+        "components": 11,
+        "variance_pct": 88.04
+      },
+      {
+        "components": 12,
+        "variance_pct": 89.04
+      },
+      {
+        "components": 13,
+        "variance_pct": 89.95
+      },
+      {
+        "components": 14,
+        "variance_pct": 90.81
+      },
+      {
+        "components": 15,
+        "variance_pct": 91.53
+      },
+      {
+        "components": 16,
+        "variance_pct": 92.23
+      },
+      {
+        "components": 17,
+        "variance_pct": 92.86
+      },
+      {
+        "components": 18,
+        "variance_pct": 93.45
+      },
+      {
+        "components": 19,
+        "variance_pct": 93.99
+      },
+      {
+        "components": 20,
+        "variance_pct": 94.47
+      },
+      {
+        "components": 21,
+        "variance_pct": 94.88
+      },
+      {
+        "components": 22,
+        "variance_pct": 95.3
+      },
+      {
+        "components": 23,
+        "variance_pct": 95.67
+      },
+      {
+        "components": 24,
+        "variance_pct": 96.03
+      },
+      {
+        "components": 25,
+        "variance_pct": 96.38
+      },
+      {
+        "components": 26,
+        "variance_pct": 96.7
+      },
+      {
+        "components": 27,
+        "variance_pct": 97.0
+      },
+      {
+        "components": 28,
+        "variance_pct": 97.28
+      },
+      {
+        "components": 29,
+        "variance_pct": 97.55
+      },
+      {
+        "components": 30,
+        "variance_pct": 97.8
+      },
+      {
+        "components": 31,
+        "variance_pct": 98.03
+      },
+      {
+        "components": 32,
+        "variance_pct": 98.22
+      },
+      {
+        "components": 33,
+        "variance_pct": 98.39
+      },
+      {
+        "components": 34,
+        "variance_pct": 98.56
+      },
+      {
+        "components": 35,
+        "variance_pct": 98.72
+      },
+      {
+        "components": 36,
+        "variance_pct": 98.87
+      },
+      {
+        "components": 37,
+        "variance_pct": 99.0
+      },
+      {
+        "components": 38,
+        "variance_pct": 99.12
+      },
+      {
+        "components": 39,
+        "variance_pct": 99.24
+      },
+      {
+        "components": 40,
+        "variance_pct": 99.33
+      },
+      {
+        "components": 41,
+        "variance_pct": 99.42
+      },
+      {
+        "components": 42,
+        "variance_pct": 99.5
+      },
+      {
+        "components": 43,
+        "variance_pct": 99.58
+      },
+      {
+        "components": 44,
+        "variance_pct": 99.65
+      },
+      {
+        "components": 45,
+        "variance_pct": 99.71
+      },
+      {
+        "components": 46,
+        "variance_pct": 99.77
+      },
+      {
+        "components": 47,
+        "variance_pct": 99.82
+      },
+      {
+        "components": 48,
+        "variance_pct": 99.86
+      },
+      {
+        "components": 49,
+        "variance_pct": 99.89
+      },
+      {
+        "components": 50,
+        "variance_pct": 99.92
+      },
+      {
+        "components": 51,
+        "variance_pct": 99.94
+      },
+      {
+        "components": 52,
+        "variance_pct": 99.96
+      },
+      {
+        "components": 53,
+        "variance_pct": 99.97
+      },
+      {
+        "components": 54,
+        "variance_pct": 99.99
+      },
+      {
+        "components": 55,
+        "variance_pct": 100.0
+      },
+      {
+        "components": 56,
+        "variance_pct": 100.0
+      }
+    ]
+  }
+}
