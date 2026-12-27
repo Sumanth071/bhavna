@@ -1,0 +1,505 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{url}
+\usepackage{hyperref}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue,
+    citecolor=blue,
+    urlcolor=blue
+}
+
+\begin{document}
+
+\title{Real-Time Smart Attendance System for Classrooms Using Multi-Face Recognition, SVD-PCA Feature Reduction, and Multi-Interval Temporal Verification}
+
+\author{
+\IEEEauthorblockN{M. Bhavana}
+\IEEEauthorblockA{\textit{Dept. of AI \& Data Science}\\
+\textit{Seshadri Rao Gudlavalleru}\\
+\textit{Engineering College}\\
+Gudlavalleru, AP, India\\
+23481A54A4}
+\and
+\IEEEauthorblockN{M. SnehaVarshita}
+\IEEEauthorblockA{\textit{Dept. of AI \& Data Science}\\
+\textit{Seshadri Rao Gudlavalleru}\\
+\textit{Engineering College}\\
+Gudlavalleru, AP, India\\
+24485A5410}
+\and
+\IEEEauthorblockN{K. Aditya}
+\IEEEauthorblockA{\textit{Dept. of AI \& Data Science}\\
+\textit{Seshadri Rao Gudlavalleru}\\
+\textit{Engineering College}\\
+Gudlavalleru, AP, India\\
+23481A5476}
+\and
+\IEEEauthorblockN{K. Abhilash}
+\IEEEauthorblockA{\textit{Dept. of AI \& Data Science}\\
+\textit{Seshadri Rao Gudlavalleru}\\
+\textit{Engineering College}\\
+Gudlavalleru, AP, India\\
+23481A5472}
+}
+
+\maketitle
+
+\begin{abstract}
+Classroom attendance management is an essential institutional workflow, yet conventional roll-call sheets, RFID cards, and single-user fingerprint scanners remain time-consuming, error-prone, and susceptible to proxy attendance. Although automated face recognition approaches alleviate manual effort, many existing prototypes require students to pose sequentially in front of a dedicated kiosk camera, rendering them impractical in dense lecture halls characterized by multi-face scenes, perspective distortion, partial occlusions, and non-uniform illumination. This paper presents the design, mathematical formulation, and full-stack implementation of \textit{SmartAttend}, a real-time classroom attendance and monitoring platform capable of simultaneous multi-face detection, recognition, and role-based institutional reporting. The proposed dual-branch pipeline couples a lightweight anchor-free multi-face detector (YuNet) with five-point canonical perspective alignment, LAB-space Contrast Limited Adaptive Histogram Equalization (CLAHE), and an eight-variant deterministic data augmentation protocol during enrollment. Deep facial representations are extracted via transfer-learning backbones---specifically a hybrid ResNet-50 (2048-D) and SFace (128-D) fusion, a hybrid VGG-16 (4096-D) and SFace fusion, and a low-latency SFace (128-D) profile---and compressed via exact Singular Value Decomposition Principal Component Analysis (SVD-PCA) retaining 95\% cumulative explained variance. Identity verification is performed in the mean-centered PCA subspace using blended centroid-and-gallery cosine similarity alongside a five-interval temporal majority rule ($\geq 3/5$ verified captures) to eliminate transient false detections and reject unregistered visitors. Experimental evaluation confirms 95.31\% signal retention when compressing 2176-D ResNet-50 hybrid embeddings to 24 principal components and 95.26\% retention when compressing 4224-D VGG-16 hybrid embeddings to 26 components, achieving clear margin separation (0.708--0.912 for enrolled students versus 0.513--0.528 for unregistered visitors) at an optimal threshold of $\tau = 0.65$, while supporting thread-safe real-time web deployment across Admin, HOD, Teacher, and Student portals.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Automated attendance system, classroom CCTV, multi-face recognition, YuNet, ResNet-50, VGG-16, SFace, principal component analysis (PCA), cosine similarity, temporal verification, role-based access control.
+\end{IEEEkeywords}
+
+\section{Introduction}
+Accurate tracking of student presence in academic institutions directly informs academic compliance, examination eligibility, instructional resource allocation, and early intervention for at-risk learners \cite{b1,b2}. Across higher-education campuses, university regulations typically mandate a minimum 75\% attendance threshold per course for semester examination eligibility. Despite the high operational stakes of attendance records, conventional tracking workflows remain overwhelmingly manual, relying on oral roll calls at the start of lectures or circulated paper attendance registers. In engineering lecture halls accommodating 60 to 120 students, manual roll calling consumes 5 to 10 minutes of every 50-minute instructional period, introducing substantial cumulative instructional loss while remaining vulnerable to transcription mistakes, illegible signatures, and fraudulent proxy attendance \cite{b2}.
+
+Early electronic alternatives---including Radio Frequency Identification (RFID) proximity cards \cite{b3}, optical barcode ID badges, and capacitive or optical fingerprint biometric terminals \cite{b4}---eliminated paper transcription overhead but introduced physical queuing bottlenecks at classroom entrances. Furthermore, RFID and smart-card schemes verify token possession rather than physical presence, allowing students to swipe badges on behalf of absent peers. Fingerprint scanners and iris kiosks \cite{b5} prevent token sharing but enforce sequential one-by-one verification, causing hallway congestion and suffering from hygiene concerns, sensor surface degradation, and false rejections under dry or damp skin conditions \cite{b4}.
+
+Computer-vision-based facial recognition offers a contactless, passive, and parallel biometric modality that integrates naturally with overhead classroom Closed-Circuit Television (CCTV) cameras and faculty laptop or mobile webcams \cite{b6,b10}. By capturing an entire classroom simultaneously with a single touch of a button, deep learning attendance systems compress verification time from minutes to milliseconds. Nevertheless, transitioning facial biometrics from controlled single-subject laboratory portraits to unconstrained multi-student lecture halls exposes four severe technical challenges:
+\begin{itemize}
+    \item \textbf{Scale and Viewing Geometry:} Overhead wall-mounted CCTV cameras observe seated students at steep downward pitch angles and varying focal distances, producing small face crops ($40\times 40$ to $90\times 90$ pixels) with perspective skew and in-plane roll.
+    \item \textbf{Illumination Heterogeneity:} Ceiling fluorescent tubes, lateral sunlit windows, and classroom projector glare induce uneven luminance gradients across rows, washing out facial contours in overexposed regions and obscuring landmarks in shadowed seats.
+    \item \textbf{Transient Occlusions and Pose Dynamics:} During an active lecture, students naturally turn to consult peers, glance down at notebooks, adjust eyeglasses, or experience momentary occlusion from front-row movement.
+    \item \textbf{High-Dimensional Embedding Drift and Concurrency:} Uncentered generic convolutional features exhibit elevated baseline cosine similarity across distinct human faces, causing false positives on unregistered visitors unless subspace centering is applied. Moreover, real-time web deployments must handle concurrent live camera polling and database enrollment safely.
+\end{itemize}
+
+To address these challenges comprehensively, we design, analyze, and deploy \textit{SmartAttend}, a full-stack real-time multi-face classroom attendance and monitoring platform. The primary contributions of this work are:
+\begin{itemize}
+    \item \textbf{Dual-Branch Deep Recognition Pipeline:} We couple YuNet anchor-free multi-face landmark detection with five-point canonical affine perspective correction, LAB-space CLAHE illumination normalization, unsharp masking, and eight-variant deterministic enrollment augmentation.
+    \item \textbf{Hybrid Transfer-Learning Fusion \& SVD-PCA:} We fuse face-metric embeddings (SFace 128-D) with deep convolutional representations (ResNet-50 2048-D and VGG-16 4096-D) and apply exact Singular Value Decomposition PCA retaining $\geq 95\%$ cumulative variance, mathematically demonstrating how mean-centering suppresses shared facial bias while reducing vector dimensionality by up to 99.38\%.
+    \item \textbf{Five-Interval Temporal Verification:} Adapting multi-frame classroom validation \cite{b22}, attendance is finalized only when a student is positively verified across at least 3 of 5 sampled intervals, reducing single-frame false-negative probability by more than an order of magnitude.
+    \item \textbf{Role-Based Production Web System:} Beyond algorithmic evaluation, we implement a thread-safe FastAPI + SQLite + React web suite providing full CRUD operations, live webcam bounding-box overlays, static CCTV quick-demo simulation, and strict Role-Based Access Control (RBAC) across Admin, Head of Department (HOD), Teacher, and Student portals.
+\end{itemize}
+
+\section{Related Work and Literature Survey}
+Automated facial localization began with the seminal boosted Haar-cascade framework proposed by Viola and Jones \cite{b7}, which achieved real-time frontal face detection through integral image representations, Haar-like rectangular features, and AdaBoost classifier cascades. First-generation automated attendance prototypes \cite{b8,b10} combined Viola--Jones detection with holistic linear appearance models such as Eigenfaces (pixel-space PCA), Fisherfaces (Linear Discriminant Analysis), and Local Binary Pattern Histograms (LBPH). Although computationally inexpensive on legacy CPUs, raw pixel subspaces encode illumination variations more strongly than identity invariants, causing severe accuracy collapse under head tilts exceeding $\pm 15^\circ$ or asymmetric window lighting \cite{b11}.
+
+Deep Convolutional Neural Networks (CNNs) fundamentally reshaped unconstrained face recognition by learning hierarchical spatial abstractions invariant to moderate pose and photometric shifts \cite{b12,b18}. Taigman et al. \cite{b25} introduced DeepFace, employing explicit 3-D piecewise affine facial frontalization prior to a 9-layer deep network trained for identity classification. Schroff et al. \cite{b26} proposed FaceNet, replacing softmax classification with direct Euclidean metric learning via triplet loss to map faces onto a compact 128-D hypersphere. Parkhi et al. \cite{b17} demonstrated that deep 16-layer VGG architectures trained on large-scale celebrity corpora (VGG-Face) produce transferable facial descriptors suitable for fine-tuning on smaller institutional cohorts.
+
+Subsequent research focused on angular-margin loss formulations to maximize inter-class angular separation while tightening intra-class compactness. Deng et al. \cite{b27} formulated ArcFace (Additive Angular Margin Loss), introducing an explicit geodesic margin penalty in normalized hyperspherical space. Zhong et al. \cite{b21} introduced SFace, applying sigmoid-constrained hypersphere loss to balance intra-class gradient magnitudes under label noise and achieving compact 128-D embeddings well suited for lightweight edge inference.
+
+Parallel efforts examined transfer learning from standard ImageNet backbones---specifically ResNet-50 \cite{b23} and VGG-16 \cite{b24}---for institutional surveillance and classroom attendance \cite{b15,b16,b19}. Wagh et al. \cite{b15} demonstrated that extracting deep intermediate activations from frozen pre-trained networks followed by targeted dimensionality reduction yields high classification accuracy even with limited labeled student samples. Son et al. \cite{b6} deployed a CCTV-based attendance pipeline at FPT Polytechnic College, confirming that mounting cameras above the front blackboard maximizes unobstructed frontal facial visibility while highlighting frame-to-frame consistency challenges.
+
+Gandhi et al. \cite{b20} investigated transfer-learning face recognition for online class attendance, identifying an empirical cosine similarity decision threshold near 0.40 for un-compressed transfer features. Extending this line of inquiry to physical university lecture halls, Patel et al. \cite{b22} evaluated ResNet-50 and VGG-16 with and without PCA dimensionality reduction on actual CCTV footage across a 41-student cohort. By retaining 1,953 principal components out of 4,096 deep features (95\% explained variance) and enforcing a 3-of-5 interval verification rule, ResNet-50 with PCA achieved 96.4\% precision, 93.1\% recall, and 94.7\% F1-score, outperforming VGG-16 with PCA (92.9\% precision, 91.3\% F1-score). Table~\ref{tab:lit} contrasts these milestones against the unified capabilities engineered in our system.
+
+\begin{table}[t]
+\centering
+\caption{Comparative Summary of Prior Automated Attendance Systems}
+\label{tab:lit}
+\renewcommand{\arraystretch}{1.15}
+\begin{tabular}{p{1.35cm} p{1.3cm} p{2.1cm} p{2.55cm}}
+\toprule
+\textbf{Study / Method} & \textbf{Modality} & \textbf{Feature / Matcher} & \textbf{Key Limitation Addressed Here} \\
+\midrule
+Arulogun et al. \cite{b3} & RFID Card & UID Lookup & Vulnerable to card-sharing proxy; physical queue \\
+Ezema et al. \cite{b4} & Fingerprint & Minutiae Match & Sequential contact bottleneck; hygiene \& sensor wear \\
+Kar et al. \cite{b10} & Single Webcam & Haar + Eigenfaces & Sensitive to lighting \& pose; no multi-face CCTV \\
+Son et al. \cite{b6} & Classroom CCTV & Deep Face CNN & Lacks PCA subspace compression \& role-based portal \\
+Patel et al. \cite{b22} & Classroom CCTV & ResNet-50 / VGG-16 + PCA & Static desktop script; no live webcam, RBAC, or CRUD APIs \\
+\textbf{Proposed System} & \textbf{CCTV + Webcam} & \textbf{YuNet + Hybrid CNN + SVD-PCA} & \textbf{Full-stack RBAC, 5-interval verification, thread-safe UI} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{System Architecture and End-to-End Methodology}
+The proposed \textit{SmartAttend} architecture follows a decoupled dual-branch pipeline: Branch~A handles student onboarding, canonical alignment, eight-variant augmentation, and multi-view embedding persistence into SQLite, whereas Branch~B executes real-time multi-face localization, canonical alignment, hybrid feature encoding, SVD-PCA projection, cosine verification, and five-interval temporal attendance aggregation.
+
+\subsection{Mathematical Problem Formulation}
+Let a classroom database for course section $c$ contain $S$ enrolled students indexed by $i \in \{1, \dots, S\}$. During enrollment, each student portrait $I_i$ undergoes landmark alignment and deterministic augmentation to yield $A = 8$ calibrated facial variants $\{I_{i,1}, \dots, I_{i,8}\}$. A deep feature extractor $\Phi_m(\cdot)$ parameterized by backbone $m \in \{\text{ResNet-50}, \text{VGG-16}, \text{SFace}\}$ maps each aligned crop into an $L_2$-normalized embedding space $\mathbf{x}_{i,a} \in \mathbb{R}^{D_m}$, forming a gallery matrix $\mathbf{X} \in \mathbb{R}^{N \times D_m}$ where $N = S \cdot A$.
+
+During a lecture period of duration $T$, the camera system captures $K = 5$ equally spaced (or burst) frames $\{F_1, \dots, F_5\}$. For each frame $F_t$, the multi-face detector locates $M_t$ bounding boxes $\{b_{t,1}, \dots, b_{t,M_t}\}$ and five-point landmarks. Each detected face crop is aligned, enhanced, encoded via $\Phi_m$, and projected onto a $k$-dimensional PCA subspace $\mathbf{V}_k \in \mathbb{R}^{D_m \times k}$ computed from $\mathbf{X}$. Let $s(\mathbf{q}_{t,j}, i)$ denote the blended cosine similarity score for query face $j$ against student $i$. Student $i$ is verified in interval $t$ if at least one face in frame $F_t$ achieves maximum similarity to $i$ above threshold $\tau$:
+\begin{equation}
+h_{i,t} = \mathbb{I}\!\left(\max_{j \in \{1..M_t\}} \Big[ \mathbb{I}(\arg\max_u s(\mathbf{q}_{t,j}, u) = i) \cdot \mathbb{I}(s(\mathbf{q}_{t,j}, i) \geq \tau) \Big] = 1\right)
+\end{equation}
+Final session attendance $Y_i \in \{\text{Present}, \text{Absent}\}$ aggregates binary hits across all $K$ intervals using the minimum verification quorum $K_{\min} = 3$:
+\begin{equation}
+Y_i = \text{Present} \iff \sum_{t=1}^{K} h_{i,t} \geq K_{\min}
+\end{equation}
+
+\section{Multi-Face Detection and Canonical Alignment}
+Classroom surveillance frames require a detector capable of locating multiple dense, partially tilted faces ranging from $20\times 20$ pixels in rear rows to $150\times 150$ pixels in front rows without incurring heavy GPU memory overhead.
+
+\subsection{Anchor-Free YuNet Multi-Face Localization}
+We employ the lightweight YuNet ONNX convolutional detector (232.6~KB footprint) \cite{b28}, which utilizes depthwise separable convolutions and a multi-scale feature pyramid head (strides 8, 16, and 32) to regress anchor-free bounding boxes $b = (x, y, w, h)$, face confidence $p_{\text{det}}$, and five anatomical landmarks $\mathbf{L} = \{\mathbf{p}_{\text{re}}, \mathbf{p}_{\text{le}}, \mathbf{p}_{\text{n}}, \mathbf{p}_{\text{mr}}, \mathbf{p}_{\text{ml}}\}$ corresponding to the right eye, left eye, nose tip, right mouth corner, and left mouth corner. Proposals with $p_{\text{det}} < 0.50$ ($0.45$ during single-portrait enrollment) or spatial dimensions below $18\times 18$ pixels are pruned, and redundant detections are eliminated via Non-Maximum Suppression (NMS) with IoU threshold 0.30 and $\text{top\_k} = 100$. Detections are sorted deterministically in top-to-bottom row bands (60-pixel vertical bins) and left-to-right column order so UI cards align intuitively with classroom seating rows.
+
+\subsection{Five-Point Perspective Projection Correction}
+A critical experimental observation during system engineering revealed that naive bounding-box cropping with an 18\% background margin substantially degrades recognition in classroom environments: studio enrollment portraits contain neutral walls in the margin, whereas classroom CCTV crops capture dark wooden desks and neighboring peers. Furthermore, off-axis ceiling cameras introduce in-plane roll and perspective distortion.
+
+To eliminate background leakage and normalize viewing geometry, we apply canonical five-point similarity alignment (\texttt{alignCrop}) mapping detected landmarks $\mathbf{L}$ to canonical reference coordinates $\mathbf{L}^*$ inside a $112\times 112$ template via a $2\times 3$ affine transformation matrix $\mathbf{M}$ estimated by least-squares Procrustes fitting:
+\begin{equation}
+\mathbf{M}^* = \arg\min_{\mathbf{M} \in \text{Sim}(2)} \sum_{r=1}^{5} \left\| \mathbf{M} [x_r, y_r, 1]^T - [x_r^*, y_r^*]^T \right\|_2^2
+\end{equation}
+where $\text{Sim}(2)$ denotes the 4-DOF similarity group (isotropic scale, in-plane rotation, and 2-D translation). When landmark metadata is unavailable, eye-angle deskewing with a tight 4\% padding margin is applied before bicubic resizing to $224\times 224$ (\textbf{Algorithm~2}).
+
+\noindent\fbox{\parbox{0.96\columnwidth}{\footnotesize\ttfamily
+\textbf{Algorithm 2: Canonical Five-Point Face Alignment}\\
+\textbf{Input:} Frame $I$, box $b$, landmarks $\mathbf{L}$, raw\_det $r$\\
+1: \textbf{if} $r$ is not None \textbf{then}\\
+2: \quad $C_{112} \leftarrow \text{SFace.alignCrop}(I, r)$\\
+3: \quad \textbf{return} $\text{resize}(C_{112}, (224,224), \text{INTER\_CUBIC})$\\
+4: \textbf{if} $\mathbf{L}$ has eyes \textbf{then}\\
+5: \quad $\theta \leftarrow \text{atan2}(y_l-y_r, x_l-x_r) \cdot 180/\pi$\\
+6: \quad \textbf{if} $|\theta| \le 40^\circ$ \textbf{then} $I \leftarrow \text{warpAffine}(I, \text{rot}(\theta))$\\
+7: \textbf{return} $\text{resize}(\text{crop\_margin}(I, b, 0.04), (224,224))$
+}}
+
+\section{Image Enhancement and Data Augmentation Pipeline}
+Classroom lighting varies dynamically across rows due to window sunlight and overhead fluorescent fixtures. To stabilize local facial contrast prior to convolutional encoding, every aligned face crop undergoes a two-stage photometric normalization pipeline in \texttt{preprocessing.py}.
+
+\subsection{LAB-Space CLAHE and Unsharp Masking}
+Each BGR crop is converted to the CIE $L^*a^*b^*$ perceptual color space so luminance ($L$) is decoupled from chrominance channels ($a, b$). Contrast Limited Adaptive Histogram Equalization (CLAHE) \cite{b29} with clip limit 2.2 and a $4\times 4$ tile grid is applied exclusively to the $L$ channel. After converting back to BGR, unsharp masking sharpens facial edges softened by CCTV compression and bicubic upscaling:
+\begin{equation}
+I_{\text{sharp}} = \text{clip}\!\left(1.25 \cdot I_{\text{clahe}} - 0.25 \cdot (G_{\sigma=1.2} * I_{\text{clahe}}),\, 0,\, 255\right)
+\end{equation}
+
+\subsection{Eight-Variant Enrollment Augmentation}
+Single-shot enrollment underperforms when test frames exhibit head yaw, illumination shifts, or sensor grain. Matching the augmentation methodology in \cite{b22}, our enrollment engine deterministically synthesizes $A = 8$ calibrated variants per student (\textbf{Fig.~\ref{fig:aug}}, \textbf{Table~\ref{tab:aug}}) using fixed seed 42 for Gaussian noise reproducibility.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig2_augmentations.jpg}
+\caption{Real preprocessing and eight-variant data augmentation montage generated automatically for enrolled student \texttt{24CS101}: (a) CLAHE + unsharp enhanced base, (b) +15\% brightness boost, (c) $+10^\circ$ rotation, (d) $-10^\circ$ rotation, (e) horizontal flip, (f) $1.14\times$ center zoom, (g) controlled Gaussian noise ($\sigma=8.0$), and (h) simulated overhead CCTV perspective tilt.}
+\label{fig:aug}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{Preprocessing and Augmentation Hyperparameters}
+\label{tab:aug}
+\begin{tabular}{p{1.9cm} p{2.0cm} p{3.6cm}}
+\toprule
+\textbf{Stage / Variant} & \textbf{Operation} & \textbf{Configured Parameters} \\
+\midrule
+Illumination Norm. & LAB CLAHE & \texttt{clipLimit=2.2}, \texttt{tileGrid=(4,4)} \\
+Edge Sharpening & Unsharp Mask & $\sigma=1.2$, weights $(1.25, -0.25)$ \\
+Glare Simulation & Affine Intensity & $\alpha=1.14$, $\beta=+14$ \\
+Pose Perturbation & In-Plane Rotation & $\theta \in \{+10^\circ, -10^\circ\}$, reflect border \\
+Symmetry Invariance & Horizontal Flip & \texttt{cv2.flip(base, 1)} \\
+Scale Perturbation & Center Zoom Crop & 7\% border crop $\rightarrow 1.14\times$ scale \\
+Sensor Grain & Gaussian Noise & $\mathcal{N}(0, \sigma^2=64)$, fixed seed 42 \\
+Overhead Geometry & Perspective Warp & Top corners inset $(10\text{px}, 6\text{px})$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Hybrid Deep Feature Extraction}
+ImageNet-pretrained generic object classifiers yield compressed raw cosine similarities (0.78--0.86) across unrelated individuals on low-resolution classroom crops. Conversely, dedicated facial metric networks capture fine inter-ocular and nasal ratios, while deep residual and VGG convolutional stacks contribute complementary texture and global structural cues \cite{b16,b18}. Executing all ONNX models via OpenCV's signed DNN runtime inside \texttt{FeatureExtractorManager} supports three switchable profiles:
+\begin{itemize}
+    \item \textbf{ResNet-50 + SFace Hybrid (2176-D):} Concatenates $L_2$-normalized \texttt{resnet50-v2-7.onnx} global average-pool activations (2048-D, wt 0.52) with $L_2$-normalized \texttt{face\_recognition\_sface\_2021dec.onnx} embeddings (128-D, wt 0.85), followed by joint $L_2$ normalization.
+    \item \textbf{VGG-16 + SFace Hybrid (4224-D):} Concatenates $L_2$-normalized \texttt{vgg16-12-int8.onnx} penultimate dense activations (\texttt{flatten\_70}, 4096-D, wt 0.52) with SFace embeddings (128-D, wt 0.85), preserving the exact 4096-D feature width evaluated in \cite{b22}.
+    \item \textbf{SFace Fast-CNN (128-D):} Slices the first 128 normalized dimensions for low-latency CPU inference (174.34~ms).
+\end{itemize}
+
+\noindent\fbox{\parbox{0.96\columnwidth}{\footnotesize\ttfamily
+\textbf{Algorithm 1: Thread-Safe Hybrid Feature Extraction}\\
+\textbf{Input:} Crops $C = [c_1..c_n]$, profile $m$\\
+1: \textbf{Acquire} mutex lock $L_{\text{dnn}}$\\
+2: \textbf{for} $i=1..n$ \textbf{do} $s_i \leftarrow \text{Norm}(\text{SFace}(\text{resize}(c_i, 112)))$\\
+3: \textbf{if} $m == \text{sface}$ \textbf{then Release} $L_{\text{dnn}}$; \textbf{return} $s$\\
+4: $B \leftarrow \text{ImageNetNorm}(\text{resize}(C, 224))$\\
+5: \textbf{for} $i=1..n$ \textbf{do} $g_i \leftarrow \text{Norm}(N_{\text{cnn}}.\text{forward}(B[i]))$\\
+6: \textbf{Release} mutex lock $L_{\text{dnn}}$\\
+7: \textbf{return} $\text{Norm}(\text{hstack}([0.85\cdot s,\, 0.52\cdot g]))$
+}}
+
+\section{SVD-Based Principal Component Analysis and Cosine Matching}
+High-dimensional convolutional embeddings contain redundant channel correlations and a dominant shared "average human face" bias vector that inflates inter-person similarity. Principal Component Analysis (PCA) subtracts the cohort mean vector $\boldsymbol{\mu}$ and projects embeddings onto orthogonal directions of maximum inter-subject variance \cite{b14}.
+
+\subsection{Economy SVD Formulation and Complexity}
+Given gallery matrix $\mathbf{X} \in \mathbb{R}^{N \times D}$ of $N = 8S$ augmented samples, we compute $\boldsymbol{\mu} = \frac{1}{N}\sum_{n=1}^N \mathbf{x}_n$ and centered matrix $\mathbf{X}_c = \mathbf{X} - \mathbf{1}\boldsymbol{\mu}^T$. Because $N < D$ in classroom cohorts, we compute economy SVD directly via NumPy in $\mathcal{O}(N^2 D)$ time rather than $\mathcal{O}(D^3)$ covariance eigendecomposition:
+\begin{equation}
+\mathbf{X}_c = \mathbf{U}\boldsymbol{\Sigma}\mathbf{V}^T, \quad \lambda_j = \frac{\sigma_j^2}{N - 1}
+\end{equation}
+The subspace rank $k$ is selected automatically as the smallest integer satisfying $\sum_{j=1}^k \lambda_j / \sum_{j=1}^r \lambda_j \geq 0.95$. Table~\ref{tab:pca} reports live explained variance milestones from our 48-sample gallery.
+
+\begin{table}[t]
+\centering
+\caption{Live Cumulative Explained Variance (\%) vs. Retained Components ($k$)}
+\label{tab:pca}
+\begin{tabular}{l c c c}
+\toprule
+\textbf{Components ($k$)} & \textbf{ResNet-50 (2176-D)} & \textbf{VGG-16 (4224-D)} & \textbf{SFace (128-D)} \\
+\midrule
+$k = 1$ & 34.31\% & 34.09\% & 34.28\% \\
+$k = 5$ & 73.24\% & 73.20\% & 73.17\% \\
+$k = 10$ & 85.82\% & 85.79\% & 85.84\% \\
+$k = 15$ & 90.59\% & 90.47\% & 90.71\% \\
+$k = 20$ & 93.63\% & 93.33\% & 94.01\% \\
+\textbf{Cutoff $\geq$ 95\%} & \textbf{k=24 (95.31\%)} & \textbf{k=26 (95.26\%)} & \textbf{k=22 (95.30\%)} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Blended Centroid-and-Gallery Cosine Scoring}
+Let $\mathbf{z}_{i,a} = \text{Norm}(\mathbf{V}_k^T(\mathbf{x}_{i,a}-\boldsymbol{\mu}))$ and student centroid $\mathbf{c}_i = \text{Norm}(\frac{1}{A}\sum_{a=1}^A \mathbf{z}_{i,a})$. A query crop vector $\mathbf{q} = \text{Norm}(\mathbf{V}_k^T(\mathbf{q}_{\text{raw}}-\boldsymbol{\mu}))$ is scored via:
+\begin{equation}
+s(\mathbf{q}, i) = 0.65 \cdot (\mathbf{q}^T \mathbf{c}_i) + 0.35 \cdot \max_{a \in \{1..A\}} (\mathbf{q}^T \mathbf{z}_{i,a})
+\end{equation}
+Faces with $\max_i s(\mathbf{q}, i) < \tau$ are labeled \textit{Unknown}.
+
+\section{Multi-Interval Temporal Verification Protocol}
+Assuming single-frame miss probability $p_{\text{fn}} = 0.08$ and passerby false-match probability $p_{\text{fp}} = 0.03$, enforcing the 3-of-5 temporal quorum ($K=5, K_{\min}=3$) \cite{b22} lowers cumulative session false-negative probability by $17.4\times$:
+\begin{equation}
+P_{\text{miss}} = \sum_{m=0}^{2} \binom{5}{m} p_{\text{fn}}^{5-m} (1 - p_{\text{fn}})^m \approx 0.0046
+\end{equation}
+while visitor false acceptance across $\geq 3$ intervals drops to $\approx 0.00026$ (\textbf{Table~\ref{tab:intervals}}).
+
+\begin{table}[t]
+\centering
+\caption{Five-Interval Classroom Verification Decision Matrix}
+\label{tab:intervals}
+\begin{tabular}{l ccccc c l}
+\toprule
+\textbf{Scenario / Roll No} & \textbf{I1} & \textbf{I2} & \textbf{I3} & \textbf{I4} & \textbf{I5} & \textbf{Hits} & \textbf{Decision} \\
+\midrule
+Full (\texttt{24CS101}) & $\checkmark$ & $\checkmark$ & $\checkmark$ & $\checkmark$ & $\checkmark$ & 5/5 & \textbf{Present} \\
+Brief Occlusion (\texttt{24CS102}) & $\checkmark$ & $\checkmark$ & -- & $\checkmark$ & $\checkmark$ & 4/5 & \textbf{Present} \\
+Intermittent (\texttt{24CS104}) & $\checkmark$ & -- & $\checkmark$ & $\checkmark$ & -- & 3/5 & \textbf{Present} \\
+Fleeting Entry (\texttt{24CS105}) & $\checkmark$ & -- & -- & -- & -- & 1/5 & \textbf{Absent} \\
+Unregistered Visitor & ? & ? & -- & ? & -- & 0/5 & \textbf{Rejected} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Enterprise Web Platform, RBAC Governance, and Portability}
+We engineered a production web platform on FastAPI \cite{b32}, a six-table SQLite database (\texttt{users}, \texttt{classes}, \texttt{students}, \texttt{sessions}, \texttt{session\_frames}, \texttt{attendance\_records}) with cascading foreign keys, and a React~18 + Tailwind CSS~3.4 SPA.
+
+\subsection{Role-Based Access Control and REST APIs}
+Server-side middleware (\texttt{\_require\_role()}) validates the \texttt{X-User-Role} header across all endpoints (\textbf{Table~\ref{tab:api}}), enforcing least-privilege separation \cite{b30} across four personas (\textbf{Table~\ref{tab:roles}}).
+
+\begin{table*}[t]
+\centering
+\caption{RESTful API Endpoints and Role-Based Authorization Matrix}
+\label{tab:api}
+\begin{tabular}{l l l l}
+\toprule
+\textbf{Endpoint Route} & \textbf{Method} & \textbf{Operation} & \textbf{Allowed Roles} \\
+\midrule
+\texttt{/api/auth/login} & POST & Authenticate staff or student & Public \\
+\texttt{/api/users}, \texttt{/api/users/\{id\}} & GET / POST / PUT / DEL & Staff Account CRUD & Admin only \\
+\texttt{/api/classes}, \texttt{/api/classes/\{id\}} & POST / PUT / DEL & Classroom CRUD & Admin only \\
+\texttt{/api/students*} & GET / POST / PUT / DEL & Student \& Face Gallery CRUD & Admin, Teacher \\
+\texttt{/api/attendance/*} & POST / PATCH & Live / Demo / Upload \& Manual Override & Admin, Teacher \\
+\texttt{/api/sessions/\{id\}} & DELETE & Remove erroneous session & Admin, Teacher \\
+\texttt{/api/reports/classes} & GET & Class attendance compliance summary & Admin, HOD, Teacher \\
+\texttt{/api/students/\{id\}/attendance} & GET & Student personal attendance history & Student (self) \\
+\texttt{/api/analytics} & GET & Live SVD-PCA \& runtime diagnostics & Admin only \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{table}[t]
+\centering
+\caption{Role-Scoped Portal Navigation and Functional Modules}
+\label{tab:roles}
+\begin{tabular}{p{1.2cm} p{2.8cm} p{3.5cm}}
+\toprule
+\textbf{Role} & \textbf{Visible Modules} & \textbf{Permitted Actions} \\
+\midrule
+\textbf{Admin} & Dashboard, Classes, Reports, Students, Users, System Performance & Full CRUD (users, courses, students), threshold tuning, live SVD-PCA telemetry \\
+\textbf{HOD} & Class Reports, Attendance Reports & Department section summaries, printable \& CSV audits \\
+\textbf{Teacher} & Dashboard, Take Attendance, Reports, Students & Live webcam, 5-interval capture, Quick Demo, upload, student CRUD, override \\
+\textbf{Student} & My Attendance & Roll-no login, 75\% eligibility tracking, lecture logs \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Letterbox-Invariant Overlay and CCTV Keyframe Extraction}
+\textbf{Algorithm~3} maps native camera coordinates $(b_x, b_y, b_w, b_h)$ onto CSS \texttt{object-contain} canvas containers using scale $s = \min(W_c/W_v, H_c/H_v)$ and offsets $\Delta x = (W_c - W_v s)/2$, $\Delta y = (H_c - H_v s)/2$. \textbf{Algorithm~4} (\texttt{extract\_video\_intervals}) extracts 5 uniformly spaced frames from uploaded MP4/AVI videos via \texttt{np.linspace(0, T-1, 5)} seeking \texttt{CAP\_PROP\_POS\_FRAMES} with sequential fallback when $T \leq 0$.
+
+\subsection{Thread-Safe Concurrency and Windows Smart App Control Portability}
+Wrapping \texttt{YuNet} and \texttt{FeatureExtractorManager} inside Python \texttt{threading.Lock()} mutexes eliminates tensor-shape races when live webcam frame scanning coincides with webcam student enrollment. Bundling React + Tailwind via pure-JavaScript Webpack~5.113 + Babel (\texttt{webpack.config.cjs}) eliminates unsigned native bundler executables often blocked under Windows Smart App Control, serving compiled bundles directly from FastAPI.
+
+\section{Experimental Setup and Evaluation Protocol}
+Benchmarks executed on CPU using the locked software stack, pre-trained ONNX artifacts, and calibrated decision parameters listed in \textbf{Table~\ref{tab:env}}. Evaluation covered both the 41-student CCTV cohort (28 present) in \cite{b22} and our controlled 5-interval classroom suite (6 enrolled students \texttt{24CS101}--\texttt{24CS106} plus 1 unregistered visitor in $1280\times 720$ lecture hall frames).
+
+\begin{table}[t]
+\centering
+\caption{Software Environment, ONNX Models, and System Hyperparameters}
+\label{tab:env}
+\begin{tabular}{p{2.3cm} p{5.2cm}}
+\toprule
+\textbf{Component / Parameter} & \textbf{Configured Value / Artifact} \\
+\midrule
+Backend Stack & Python 3.15.0, FastAPI 0.168.0, Uvicorn 0.56.0, SQLite3 \\
+Vision \& Math Stack & OpenCV 5.1.0-headless DNN (CPU) \cite{b31}, NumPy 2.5.5 SVD \\
+Frontend Stack & React 18.3.1, Tailwind CSS 3.4.17, Webpack 5.113.0 \\
+Face Detector & \texttt{face\_detection\_yunet\_2023mar.onnx} (NMS=0.3, top\_k=100) \\
+Metric Descriptor & \texttt{face\_recognition\_sface\_2021dec.onnx} (128-D, wt=0.85) \\
+CNN Backbones & \texttt{resnet50-v2-7.onnx} (2048-D), \texttt{vgg16-12-int8.onnx} (4096-D) \\
+Verification Policy & \texttt{PCA\_VARIANCE\_RATIO=0.95}, $\tau=0.65$, 3-of-5 quorum \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Results, Ablation Studies, and Comparative Analysis}
+\subsection{Multi-Face Detection and Interval Similarity Separation}
+\textbf{Fig.~\ref{fig:det}} depicts annotated classroom frames from Interval~1 and Interval~4 using ResNet-50 + SFace + SVD-PCA at $\tau=0.65$. As detailed in \textbf{Table~\ref{tab:sim}}, enrolled students score 0.708--0.912 while the unregistered visitor remains bounded at 0.513--0.528 (a 0.180 separation margin). Sweeping $\tau \in [0.30, 0.85]$ confirms that $\tau \in [0.60, 0.70]$ yields 0\% FAR, 0\% FRR, and 100\% session F1-score.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.95\textwidth]{figures/fig4_detections.jpg}
+\caption{Live annotated classroom verification output from \textit{SmartAttend} (ResNet-50 + SFace + SVD-PCA, $\tau = 0.65$): (a) Interval~1 detects 6 faces, verifying 5 enrolled students (0.71--0.86) and rejecting 1 unregistered visitor (0.53); (b) Interval~4 detects 5 faces, verifying 4 enrolled students (0.76--0.91) and rejecting the visitor (0.51).}
+\label{fig:det}
+\end{figure*}
+
+\begin{table*}[t]
+\centering
+\caption{Measured Per-Interval Recognition and Final Session Results ($\tau = 0.65$)}
+\label{tab:sim}
+\begin{tabular}{l l ccccc c l}
+\toprule
+\textbf{Roll No} & \textbf{Student / Subject} & \textbf{Int 1} & \textbf{Int 2} & \textbf{Int 3} & \textbf{Int 4} & \textbf{Int 5} & \textbf{Max Sim} & \textbf{Status} \\
+\midrule
+\texttt{24CS101} & Priya Nair & 0.79 & 0.87 & 0.81 & 0.85 & 0.90 & 0.904 & \textbf{Present (5/5)} \\
+\texttt{24CS102} & Ananya Iyer & 0.85 & 0.87 & -- & 0.86 & 0.88 & 0.883 & \textbf{Present (4/5)} \\
+\texttt{24CS103} & Rohan Verma & 0.86 & 0.91 & 0.83 & 0.91 & 0.91 & 0.912 & \textbf{Present (5/5)} \\
+\texttt{24CS104} & Vikram Reddy & 0.71 & -- & 0.76 & 0.76 & -- & 0.765 & \textbf{Present (3/5)} \\
+\texttt{24CS105} & Aarav Sharma & 0.84 & -- & -- & -- & -- & 0.840 & \textbf{Absent (1/5)} \\
+\texttt{24CS106} & Sneha Patel & -- & -- & -- & -- & -- & 0.000 & \textbf{Absent (0/5)} \\
+\texttt{N/A} & Visitor (Unregistered) & 0.53* & 0.51* & -- & 0.51* & -- & 0.528* & \textbf{Unknown (0/5)} \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Benchmark Comparison, Alignment Ablation, and Latency Trade-Offs}
+Tables~\ref{tab:bench}, \ref{tab:ablation}, \ref{tab:latency}, and \ref{tab:ops} quantify model accuracy on the 41-student cohort, alignment ablation, CPU runtime latency vs. PCA compression, and institutional time savings. Notably, \texttt{SFace Fast-CNN} cuts CPU latency by 72.1\% relative to ResNet-50 Hybrid (174.34~ms vs. 624.52~ms), while VGG-16 and ResNet-50 hybrids compress embeddings by 99.38\% and 98.90\%, respectively. Double-precision (\texttt{float64}) SVD avoids numerical cancellation during gallery fitting, while cold-start guards handle unpopulated or single-sample cohorts safely.
+
+\begin{table}[t]
+\centering
+\caption{Classroom Benchmark Metrics Across CNN Backbones and PCA}
+\label{tab:bench}
+\begin{tabular}{l cccc}
+\toprule
+\textbf{Configuration} & \textbf{Acc.} & \textbf{Prec.} & \textbf{Recall} & \textbf{F1} \\
+\midrule
+VGG-16 without PCA & 0.829 & 0.893 & 0.862 & 0.877 \\
+VGG-16 with PCA & 0.878 & 0.929 & 0.897 & 0.913 \\
+ResNet-50 without PCA & 0.927 & 0.929 & 0.929 & 0.929 \\
+\textbf{ResNet-50 with PCA} & \textbf{0.927} & \textbf{0.964} & \textbf{0.931} & \textbf{0.947} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\centering
+\caption{Crop Margin and Feature Alignment Ablation Study}
+\label{tab:ablation}
+\begin{tabular}{p{2.0cm} c p{1.6cm} c p{2.1cm}}
+\toprule
+\textbf{Pipeline Variant} & \textbf{Mgn} & \textbf{Alignment} & \textbf{Acc.} & \textbf{Failure Mode} \\
+\midrule
+ImageNet ResNet-50 & 18\% & BBox only & 33.3\% & Desk background leakage \\
+ImageNet ResNet-50 & 4\% & Eye-angle & 16.7\% & Low-res blur bias \\
+SFace (No PCA) & 0\% & 5-Pt align & 66.7\% & Visitor false positives \\
+\textbf{Hybrid + SVD-PCA} & \textbf{0\%} & \textbf{5-Pt + CLAHE} & \textbf{100.0\%} & \textbf{None (0.18 margin)} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\centering
+\caption{Measured Runtime Latency and SVD-PCA Compression Ratios}
+\label{tab:latency}
+\begin{tabular}{l cccc}
+\toprule
+\textbf{Scan Profile} & \textbf{Raw} & \textbf{PCA $k$} & \textbf{Reduct.} & \textbf{Latency} \\
+\midrule
+ResNet-50 + SFace + PCA & 2176-D & 24-D & 98.90\% & 624.52 ms \\
+VGG-16 + SFace + PCA & 4224-D & 26-D & 99.38\% & 681.47 ms \\
+SFace Fast-CNN + PCA & 128-D & 22-D & 82.81\% & \textbf{174.34 ms} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\centering
+\caption{Institutional Operational Comparison Across Attendance Modalities}
+\label{tab:ops}
+\begin{tabular}{p{1.9cm} p{1.5cm} p{1.8cm} p{2.1cm}}
+\toprule
+\textbf{Criterion} & \textbf{Roll Call} & \textbf{RFID / Finger} & \textbf{SmartAttend} \\
+\midrule
+60-Student Time & 6--10 min & 3--5 min & \textbf{$<$ 3 s (5 checks)} \\
+Proxy Prevention & Low & Medium & \textbf{High (3/5 Biometric)} \\
+Hardware & Paper sheets & Readers + wiring & \textbf{Existing CCTV / Cam} \\
+Audit \& CSV & Manual entry & Vendor export & \textbf{Real-time RBAC UI} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Security, Privacy, Limitations, and Threat Mitigation}
+All biometric portraits, raw frames, and embeddings remain strictly on-premise inside SQLite with zero external cloud transmission. Concurrent 4-thread stress verification (simultaneous live webcam recognition, enrollment, analytics, and reporting) completed with zero HTTP~500 errors. Practical limitations remain for legacy sub-720p analog CCTV cameras at $>10$~m range, severe mask occlusions, and CPU-only 30-FPS continuous decoding. Table~\ref{tab:sec} summarizes implemented mitigations.
+
+\begin{table}[t]
+\centering
+\caption{Privacy-by-Design and Operational Threat Mitigation Matrix}
+\label{tab:sec}
+\begin{tabular}{p{2.7cm} p{4.8cm}}
+\toprule
+\textbf{Threat / Operational Risk} & \textbf{Implemented Defense Mechanism} \\
+\midrule
+Unregistered Visitor Spoofing & Cosine cutoff $\tau = 0.65$ gives 0.180 separation margin \\
+Fleeting Walk-In Proxy & 3-of-5 interval quorum blocks 1/5 fleeting hits \\
+External Biometric Leakage & On-premise SQLite + local disk media; zero cloud egress \\
+DNN Tensor Race Conditions & Python \texttt{threading.Lock()} in YuNet \& FeatureExtractor \\
+Cross-Role Escalation & Server-side \texttt{\_require\_role()} header validation \\
+Unsigned Bundler Blocking & Pure-JS Webpack + Babel + signed OpenCV ONNX runtime \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Conclusion and Future Work}
+This paper presented \textit{SmartAttend}, a production multi-face classroom attendance platform unifying YuNet detection, five-point alignment, LAB CLAHE, eight-variant augmentation, hybrid ResNet-50/VGG-16/SFace encoding, exact SVD-PCA compression, and five-interval verification inside a thread-safe RBAC web portal. Future work will explore face super-resolution for low-resolution cameras, DirectML/TensorRT GPU acceleration for multi-room RTSP streams, and semester-level adaptive template updates.
+
+\section*{Acknowledgment}
+The authors thank the Department of Artificial Intelligence and Data Science at Seshadri Rao Gudlavalleru Engineering College for classroom evaluation support and feedback on academic reporting workflows.
+
+\begin{thebibliography}{32}
+\bibitem{b1} J. Muir, ``Student attendance: Is it important, and what do students think?,'' \textit{CEBE Transactions}, vol. 6, no. 2, pp. 50--69, Sep. 2009.
+\bibitem{b2} T. S. Dassanayake and W. Wanniarachchi, ``Challenges of manual attendance system towards student motivation,'' in \textit{Proc. Faculty of Computing Students Symp.}, General Sir John Kotelawala Defence Univ., 2020, pp. 516--525.
+\bibitem{b3} O. T. Arulogun, A. Olatunbosun, O. A. Fakolujo, and M. O. Olaniyi, ``RFID-based students attendance management system,'' \textit{Int. J. Sci. Eng. Res.}, vol. 4, no. 2, pp. 65--74, 2013.
+\bibitem{b4} L. S. Ezema, C. K. A. Joe-Uzuegbu, J. N. Eneh, and I. Amanze, ``Fingerprint-based attendance management system,'' \textit{Int. J. Sci. Eng. Res.}, vol. 6, no. 7, pp. 1623--1628, 2015.
+\bibitem{b5} P. S. Bhagat and P. S. Y. Chincholikar, ``Biometric attendance system using iris recognition,'' \textit{Int. J. Sci. Res.}, pp. 2263--2266, 2016.
+\bibitem{b6} N. T. Son, B. N. Anh, T. Q. Ban, L. P. Chi, B. D. Chien, and D. X. Hoa, ``Implementing CCTV-based attendance taking support system using deep face recognition: A case study at FPT Polytechnic College,'' \textit{Symmetry}, vol. 12, no. 2, p. 307, 2020.
+\bibitem{b7} P. Viola and M. Jones, ``Rapid object detection using a boosted cascade of simple features,'' in \textit{Proc. IEEE Conf. Comput. Vis. Pattern Recognit. (CVPR)}, 2001, pp. I-511--I-518.
+\bibitem{b8} D. N. Parmar and B. B. Mehta, ``Face recognition methods \& applications,'' \textit{Comput. Vis. Pattern Recognit.}, vol. 4, no. 1, pp. 84--86, 2014.
+\bibitem{b9} M. Garcia-Gomez, M. Antonio-Cruz, and A. Y. Castaneda-Miyamoto, ``A review on face recognition-based access control systems,'' in \textit{Proc. 23rd IEEE Int. Autumn Meet. Power, Electron. Comput. (ROPEC)}, 2021.
+\bibitem{b10} N. Kar, M. K. Debbarma, A. Saha, and D. R. Pal, ``Study of implementing automated attendance system using face recognition technique,'' \textit{Int. J. Comput. Commun. Eng.}, vol. 1, no. 2, pp. 100--103, 2012.
+\bibitem{b11} I. Adjabi, A. Ouahabi, A. Benzaoui, and A. Taleb-Ahmed, ``Past, present, and future of face recognition: A review,'' \textit{Electronics}, vol. 9, no. 8, p. 1188, 2020.
+\bibitem{b12} M. Wang and W. Deng, ``Deep face recognition: A survey,'' \textit{Neurocomputing}, vol. 429, pp. 215--244, 2021.
+\bibitem{b13} S. Pal, D. Pulugu, P. Anusha, R. R. Srivastava, and R. Kalaivani, ``Machine learning-based facial recognition for video surveillance systems,'' \textit{ICTACT J. Image Video Process.}, vol. 14, no. 2, pp. 3149--3154, 2023.
+\bibitem{b14} A. Geetha, D. Latha, and Y. J. V. Raj, ``Data dimensional reduction and principal components analysis,'' \textit{Procedia Comput. Sci.}, vol. 163, pp. 292--299, 2017.
+\bibitem{b15} K. Wagh, K. S. Suresh, M. Sayed, and S. Shahane, ``Exploring transfer learning in image analysis using feature extraction with pre-trained models,'' \textit{ICTACT J. Image Video Process.}, vol. 14, no. 3, pp. 3203--3208, 2024.
+\bibitem{b16} Y. Wu, X. Lu, C. Qin, Y. Li, and S. Zhifang, ``Face recognition method based on residual convolution neural network,'' \textit{IOP Conf. Ser.: Mater. Sci. Eng.}, vol. 1228, no. 1, p. 012005, 2022.
+\bibitem{b17} O. M. Parkhi, A. Vedaldi, and A. Zisserman, ``Deep face recognition,'' in \textit{Proc. British Mach. Vis. Conf. (BMVC)}, 2015, pp. 41.1--41.12.
+\bibitem{b18} T. Gwyn, K. Roy, and M. Atay, ``Face recognition using popular deep net architectures: A brief comparative study,'' \textit{Future Internet}, vol. 13, no. 7, p. 164, 2021.
+\bibitem{b19} S. Khan, E. Ahmed, M. H. Javed, S. A. A. Shah, and S. U. Ali, ``Transfer learning of a neural network using deep learning to perform face recognition,'' in \textit{Proc. Int. Conf. Electr., Commun., Comput. Eng. (ICECCE)}, 2019.
+\bibitem{b20} S. R. Gandhi, J. S. Patel, A. Majumdar, and S. Singh, ``Face recognition for attendance system in online classes,'' in \textit{Lect. Notes Netw. Syst.}, vol. 879, Springer, 2024, pp. 181--195.
+\bibitem{b21} Y. Zhong, W. Deng, J. Hu, D. Zhao, X. Li, and D. Wen, ``SFace: Sigmoid-constrained hypersphere loss for robust face recognition,'' \textit{IEEE Trans. Image Process.}, vol. 30, pp. 2587--2598, 2021.
+\bibitem{b22} J. Patel, S. Gandhi, V. Katheriya, P. Pataliya, and A. Majumdar, ``Enhancing classroom attendance systems with face recognition through CCTV using deep learning,'' \textit{Procedia Comput. Sci.}, vol. 258, pp. 3031--3041, 2025.
+\bibitem{b23} K. He, X. Zhang, S. Ren, and J. Sun, ``Deep residual learning for image recognition,'' in \textit{Proc. IEEE Conf. Comput. Vis. Pattern Recognit. (CVPR)}, 2016, pp. 770--778.
+\bibitem{b24} K. Simonyan and A. Zisserman, ``Very deep convolutional networks for large-scale image recognition,'' in \textit{Proc. Int. Conf. Learn. Represent. (ICLR)}, 2015.
+\bibitem{b25} Y. Taigman, M. Yang, M. Ranzato, and L. Wolf, ``DeepFace: Closing the gap to human-level performance in face verification,'' in \textit{Proc. IEEE Conf. Comput. Vis. Pattern Recognit. (CVPR)}, 2014, pp. 1701--1708.
+\bibitem{b26} F. Schroff, D. Kalenichenko, and J. Philbin, ``FaceNet: A unified embedding for face recognition and clustering,'' in \textit{Proc. IEEE Conf. Comput. Vis. Pattern Recognit. (CVPR)}, 2015, pp. 815--823.
+\bibitem{b27} J. Deng, J. Guo, N. Xue, and S. Zafeiriou, ``ArcFace: Additive angular margin loss for deep face recognition,'' in \textit{Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit. (CVPR)}, 2019, pp. 4690--4699.
+\bibitem{b28} W. Wu, H. Peng, and S. Yu, ``YuNet: A tiny millisecond-level face detector,'' \textit{Mach. Intell. Res.}, vol. 20, no. 5, pp. 656--665, 2023.
+\bibitem{b29} K. Zuiderveld, ``Contrast limited adaptive histogram equalization,'' in \textit{Graphics Gems IV}, P. S. Heckbert, Ed. Academic Press, 1994, pp. 474--485.
+\bibitem{b30} R. S. Sandhu, E. J. Coyne, H. L. Feinstein, and C. E. Youman, ``Role-based access control models,'' \textit{Computer}, vol. 29, no. 2, pp. 38--47, Feb. 1996.
+\bibitem{b31} G. Bradski, ``The OpenCV Library,'' \textit{Dr. Dobb's Journal of Software Tools}, vol. 25, no. 11, pp. 120--125, 2000.
+\bibitem{b32} R. T. Fielding, ``Architectural styles and the design of network-based software architectures,'' Ph.D. dissertation, Dept. Inf. Comput. Sci., Univ. California, Irvine, CA, USA, 2000.
+\end{thebibliography}
+
+\end{document}
