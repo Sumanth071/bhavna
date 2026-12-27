@@ -1,3 +1,4 @@
+import threading
 import time
 import urllib.request
 from typing import List, Optional, Tuple
@@ -25,6 +26,7 @@ class FeatureExtractorManager:
 
     def __init__(self) -> None:
         self.device = "CPU (OpenCV DNN ONNX)"
+        self._lock = threading.Lock()
         self._resnet_net: Optional[cv2.dnn.Net] = None
         self._resnet_out: str = ""
         self._vgg_net: Optional[cv2.dnn.Net] = None
@@ -81,9 +83,10 @@ class FeatureExtractorManager:
     def align_face_canonical(
         self, img_bgr: np.ndarray, raw_det: Optional[np.ndarray], fallback_crop: np.ndarray
     ) -> np.ndarray:
-        rec = self._get_sface()
-        if raw_det is not None:
-            return rec.alignCrop(img_bgr, raw_det)
+        with self._lock:
+            rec = self._get_sface()
+            if raw_det is not None:
+                return rec.alignCrop(img_bgr, raw_det)
         return cv2.resize(fallback_crop, (112, 112), interpolation=cv2.INTER_CUBIC)
 
     @staticmethod
@@ -107,27 +110,28 @@ class FeatureExtractorManager:
             return np.zeros((0, dim), dtype=np.float32), 0.0
 
         t0 = time.perf_counter()
-        rec = self._get_sface()
-        sface_list = []
-        for crop in face_crops_bgr:
-            c112 = cv2.resize(crop, (112, 112), interpolation=cv2.INTER_CUBIC)
-            feat = rec.feature(c112)[0].astype(np.float32)
-            feat = feat / (np.linalg.norm(feat) + 1e-8)
-            sface_list.append(feat)
-        sface_arr = np.vstack(sface_list)
+        with self._lock:
+            rec = self._get_sface()
+            sface_list = []
+            for crop in face_crops_bgr:
+                c112 = cv2.resize(crop, (112, 112), interpolation=cv2.INTER_CUBIC)
+                feat = rec.feature(c112)[0].astype(np.float32)
+                feat = feat / (np.linalg.norm(feat) + 1e-8)
+                sface_list.append(feat)
+            sface_arr = np.vstack(sface_list)
 
-        if key == "sface":
-            elapsed_ms = (time.perf_counter() - t0) * 1000.0
-            return sface_arr, elapsed_ms
+            if key == "sface":
+                elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                return sface_arr, elapsed_ms
 
-        net, out_layer = self._get_vgg() if key == "vgg16" else self._get_resnet()
-        blob = self._preprocess_imagenet_batch(face_crops_bgr)
-        cnn_list = []
-        for i in range(blob.shape[0]):
-            net.setInput(blob[i : i + 1])
-            out = net.forward(out_layer)
-            cnn_list.append(out.reshape(1, -1).astype(np.float32))
-        cnn_arr = np.vstack(cnn_list)
+            net, out_layer = self._get_vgg() if key == "vgg16" else self._get_resnet()
+            blob = self._preprocess_imagenet_batch(face_crops_bgr)
+            cnn_list = []
+            for i in range(blob.shape[0]):
+                net.setInput(blob[i : i + 1])
+                out = net.forward(out_layer)
+                cnn_list.append(out.reshape(1, -1).astype(np.float32))
+            cnn_arr = np.vstack(cnn_list)
         cnn_arr = cnn_arr / (np.linalg.norm(cnn_arr, axis=1, keepdims=True) + 1e-8)
 
         combined = np.hstack([sface_arr * 0.85, cnn_arr * 0.52]).astype(np.float32)

@@ -1,3 +1,4 @@
+import threading
 import urllib.request
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
@@ -23,6 +24,7 @@ class MultiFaceDetector:
     """
 
     def __init__(self) -> None:
+        self._lock = threading.Lock()
         self._yunet_ready = False
         self._ensure_yunet()
         self._haar = None
@@ -53,15 +55,16 @@ class MultiFaceDetector:
 
         if self._yunet_ready:
             try:
-                detector = cv2.FaceDetectorYN.create(
-                    model=str(YUNET_MODEL_PATH),
-                    config="",
-                    input_size=(w, h),
-                    score_threshold=score_threshold,
-                    nms_threshold=0.3,
-                    top_k=100,
-                )
-                _, raw = detector.detect(img_bgr)
+                with self._lock:
+                    detector = cv2.FaceDetectorYN.create(
+                        model=str(YUNET_MODEL_PATH),
+                        config="",
+                        input_size=(w, h),
+                        score_threshold=score_threshold,
+                        nms_threshold=0.3,
+                        top_k=100,
+                    )
+                    _, raw = detector.detect(img_bgr)
                 if raw is not None:
                     for det in raw:
                         fx, fy, fw, fh = [int(round(v)) for v in det[:4]]
@@ -111,7 +114,7 @@ class MultiFaceDetector:
 
     @property
     def backend_name(self) -> str:
-        return "YuNet-CNN (ONNX)" if self._yunet_ready else "Haar-Cascade"
+        return "Live Vision Engine" if self._yunet_ready else "Standard Vision Engine"
 
 
 _detector_instance: Optional[MultiFaceDetector] = None

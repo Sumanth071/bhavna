@@ -1,4 +1,16 @@
-const JSON_HEADERS = { "Content-Type": "application/json" };
+function getAuthHeaders(extra = {}) {
+  const headers = { ...extra };
+  try {
+    const raw = localStorage.getItem("smartattend_user_v2");
+    if (raw) {
+      const u = JSON.parse(raw);
+      if (u?.role) headers["X-User-Role"] = u.role;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return headers;
+}
 
 async function handleRes(res) {
   if (!res.ok) {
@@ -18,65 +30,140 @@ export const api = {
   login: (payload) =>
     fetch("/api/auth/login", {
       method: "POST",
-      headers: JSON_HEADERS,
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     }).then(handleRes),
-  health: () => fetch("/api/health").then(handleRes),
+
+  health: () => fetch("/api/health", { headers: getAuthHeaders() }).then(handleRes),
   getDashboard: (classId) =>
-    fetch(classId ? `/api/dashboard?class_id=${classId}` : "/api/dashboard").then(handleRes),
-  getClasses: () => fetch("/api/classes").then(handleRes),
+    fetch(classId ? `/api/dashboard?class_id=${classId}` : "/api/dashboard", {
+      headers: getAuthHeaders(),
+    }).then(handleRes),
+  getClassReports: (classId) =>
+    fetch(
+      classId ? `/api/reports/classes?class_id=${classId}` : "/api/reports/classes",
+      { headers: getAuthHeaders() }
+    ).then(handleRes),
+
+  // Users CRUD (Admin)
+  getUsers: () => fetch("/api/users", { headers: getAuthHeaders() }).then(handleRes),
+  createUser: (payload) =>
+    fetch("/api/users", {
+      method: "POST",
+      headers: getAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(payload),
+    }).then(handleRes),
+  updateUser: (id, payload) =>
+    fetch(`/api/users/${id}`, {
+      method: "PUT",
+      headers: getAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(payload),
+    }).then(handleRes),
+  deleteUser: (id) =>
+    fetch(`/api/users/${id}`, {
+      method: "DELETE",
+      headers: getAuthHeaders(),
+    }).then(handleRes),
+
+  // Classes CRUD
+  getClasses: () => fetch("/api/classes", { headers: getAuthHeaders() }).then(handleRes),
   createClass: (payload) =>
     fetch("/api/classes", {
       method: "POST",
-      headers: JSON_HEADERS,
+      headers: getAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(payload),
+    }).then(handleRes),
+  updateClass: (id, payload) =>
+    fetch(`/api/classes/${id}`, {
+      method: "PUT",
+      headers: getAuthHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify(payload),
     }).then(handleRes),
   deleteClass: (id) =>
-    fetch(`/api/classes/${id}`, { method: "DELETE" }).then(handleRes),
+    fetch(`/api/classes/${id}`, {
+      method: "DELETE",
+      headers: getAuthHeaders(),
+    }).then(handleRes),
+
+  // Students CRUD
   getStudents: (classId) =>
-    fetch(classId ? `/api/students?class_id=${classId}` : "/api/students").then(handleRes),
+    fetch(classId ? `/api/students?class_id=${classId}` : "/api/students", {
+      headers: getAuthHeaders(),
+    }).then(handleRes),
   getStudentAttendance: (studentId) =>
-    fetch(`/api/students/${studentId}/attendance`).then(handleRes),
+    fetch(`/api/students/${studentId}/attendance`, {
+      headers: getAuthHeaders(),
+    }).then(handleRes),
   enrollUpload: (formData) =>
-    fetch("/api/students/enroll", { method: "POST", body: formData }).then(handleRes),
+    fetch("/api/students/enroll", {
+      method: "POST",
+      headers: getAuthHeaders(),
+      body: formData,
+    }).then(handleRes),
   enrollWebcam: (payload) =>
     fetch("/api/students/enroll-webcam", {
       method: "POST",
-      headers: JSON_HEADERS,
+      headers: getAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(payload),
+    }).then(handleRes),
+  updateStudent: (id, payload) =>
+    fetch(`/api/students/${id}`, {
+      method: "PUT",
+      headers: getAuthHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify(payload),
     }).then(handleRes),
   deleteStudent: (id) =>
-    fetch(`/api/students/${id}`, { method: "DELETE" }).then(handleRes),
-  getDemoFrames: () => fetch("/api/demo/frames").then(handleRes),
+    fetch(`/api/students/${id}`, {
+      method: "DELETE",
+      headers: getAuthHeaders(),
+    }).then(handleRes),
+
+  // Attendance & Sessions CRUD
+  getDemoFrames: () =>
+    fetch("/api/demo/frames", { headers: getAuthHeaders() }).then(handleRes),
   runQuickDemo: (payload) =>
     fetch("/api/attendance/quick-demo", {
       method: "POST",
-      headers: JSON_HEADERS,
+      headers: getAuthHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify(payload),
     }).then(handleRes),
   recognizeFrame: (payload) =>
     fetch("/api/attendance/recognize-frame", {
       method: "POST",
-      headers: JSON_HEADERS,
+      headers: getAuthHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify(payload),
     }).then(handleRes),
   runWebcamSession: (payload) =>
     fetch("/api/attendance/webcam-session", {
       method: "POST",
-      headers: JSON_HEADERS,
+      headers: getAuthHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify(payload),
     }).then(handleRes),
   uploadAttendance: (formData) =>
-    fetch("/api/attendance/upload", { method: "POST", body: formData }).then(handleRes),
+    fetch("/api/attendance/upload", {
+      method: "POST",
+      headers: getAuthHeaders(),
+      body: formData,
+    }).then(handleRes),
   getSessions: (classId) =>
-    fetch(classId ? `/api/sessions?class_id=${classId}` : "/api/sessions").then(handleRes),
-  getSessionDetail: (id) => fetch(`/api/sessions/${id}`).then(handleRes),
+    fetch(classId ? `/api/sessions?class_id=${classId}` : "/api/sessions", {
+      headers: getAuthHeaders(),
+    }).then(handleRes),
+  getSessionDetail: (id) =>
+    fetch(`/api/sessions/${id}`, { headers: getAuthHeaders() }).then(handleRes),
+  deleteSession: (id) =>
+    fetch(`/api/sessions/${id}`, {
+      method: "DELETE",
+      headers: getAuthHeaders(),
+    }).then(handleRes),
   overrideAttendance: (recordId, status) =>
     fetch(`/api/attendance/${recordId}`, {
       method: "PATCH",
-      headers: JSON_HEADERS,
+      headers: getAuthHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ status }),
     }).then(handleRes),
   getAnalytics: (classId, modelType) =>
-    fetch(`/api/analytics?class_id=${classId}&model_type=${modelType}`).then(handleRes),
+    fetch(`/api/analytics?class_id=${classId}&model_type=${modelType}`, {
+      headers: getAuthHeaders(),
+    }).then(handleRes),
 };

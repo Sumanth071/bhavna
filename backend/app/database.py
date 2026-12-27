@@ -118,8 +118,9 @@ def init_db() -> None:
                 return hashlib.sha256(f"smartattend:{pw}".encode()).hexdigest()
 
             seed_users = [
-                ("admin@srgec.edu.in", _h("admin123"), "Dr. R. Subba Rao (HOD)", "admin", None, now_u),
-                ("faculty@srgec.edu.in", _h("faculty123"), "Dr. S. Lakshmi Narayana", "teacher", 1, now_u),
+                ("admin@campus.edu", _h("admin123"), "System Administrator", "admin", None, now_u),
+                ("hod@campus.edu", _h("hod123"), "Dr. R. Subba Rao", "hod", None, now_u),
+                ("teacher@campus.edu", _h("teacher123"), "Prof. S. Lakshmi Narayana", "teacher", 1, now_u),
             ]
             conn.executemany(
                 """
@@ -134,29 +135,29 @@ def init_db() -> None:
             now = utc_now()
             seed_classes = [
                 (
-                    "AIDS-3A",
-                    "AI & Data Science - III Year (Sec A)",
-                    "Artificial Intelligence & Data Science",
-                    "Dr. S. Lakshmi Narayana",
-                    "CCTV-LH-304",
+                    "CS-301",
+                    "Software Engineering & Design",
+                    "Computer Science & Engineering",
+                    "Prof. S. Lakshmi Narayana",
+                    "LH-304",
                     "Mon-Fri · 09:30 AM - 10:30 AM",
                     now,
                 ),
                 (
-                    "AIDS-3B",
-                    "Deep Learning & Computer Vision Lab",
-                    "Artificial Intelligence & Data Science",
+                    "CS-302",
+                    "Database Management Systems",
+                    "Computer Science & Engineering",
                     "Prof. R. Venkatesh",
-                    "CCTV-LAB-201",
+                    "LAB-201",
                     "Tue/Thu · 02:00 PM - 04:00 PM",
                     now,
                 ),
                 (
-                    "AIDS-4A",
-                    "Neural Networks & Pattern Recognition",
-                    "Artificial Intelligence & Data Science",
+                    "CS-401",
+                    "Cloud & Distributed Systems",
+                    "Computer Science & Engineering",
                     "Dr. K. Padmavathi",
-                    "CCTV-LH-402",
+                    "LH-402",
                     "Mon/Wed/Fri · 11:30 AM - 12:30 PM",
                     now,
                 ),
@@ -512,6 +513,62 @@ def delete_class(class_id: int) -> bool:
         return cur.rowcount > 0
 
 
+def update_class(
+    class_id: int,
+    code: str,
+    name: str,
+    department: str,
+    faculty: str,
+    room: str,
+    schedule: str,
+) -> Optional[Dict[str, Any]]:
+    with get_conn() as conn:
+        conn.execute(
+            """
+            UPDATE classes
+            SET code = ?, name = ?, department = ?, faculty = ?, room = ?, schedule = ?
+            WHERE id = ?
+            """,
+            (
+                code.strip(),
+                name.strip(),
+                department.strip(),
+                faculty.strip(),
+                room.strip(),
+                schedule.strip(),
+                class_id,
+            ),
+        )
+        row = conn.execute("SELECT * FROM classes WHERE id = ?", (class_id,)).fetchone()
+        return dict(row) if row else None
+
+
+def update_student_meta(
+    student_id: int,
+    class_id: int,
+    roll_no: str,
+    name: str,
+    email: str,
+) -> Optional[Dict[str, Any]]:
+    with get_conn() as conn:
+        conn.execute(
+            """
+            UPDATE students
+            SET class_id = ?, roll_no = ?, name = ?, email = ?
+            WHERE id = ?
+            """,
+            (class_id, roll_no.strip(), name.strip(), email.strip(), student_id),
+        )
+        row = conn.execute("SELECT * FROM students WHERE id = ?", (student_id,)).fetchone()
+        return dict(row) if row else None
+
+
+def delete_session(session_id: int) -> bool:
+    with get_conn() as conn:
+        cur = conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
+        return cur.rowcount > 0
+
+
 def get_dashboard_summary(class_id: Optional[int] = None) -> Dict[str, Any]:
     with get_conn() as conn:
         classes = conn.execute(
@@ -741,3 +798,177 @@ def authenticate_user(identifier: str, password: str) -> Optional[Dict[str, Any]
                 "student_id": st["id"],
             }
     return None
+
+
+def get_class_reports(class_id: Optional[int] = None) -> List[Dict[str, Any]]:
+    """
+    Returns comprehensive class-wise attendance reports and student-level
+    attendance summaries for HOD and Admin reporting views.
+    """
+    with get_conn() as conn:
+        if class_id is not None:
+            classes = conn.execute(
+                "SELECT * FROM classes WHERE id = ? ORDER BY id ASC", (class_id,)
+            ).fetchall()
+        else:
+            classes = conn.execute("SELECT * FROM classes ORDER BY id ASC").fetchall()
+
+        reports: List[Dict[str, Any]] = []
+        for c in classes:
+            cid = c["id"]
+            sess_info = conn.execute(
+                """
+                SELECT COUNT(*) AS session_count,
+                       MAX(created_at) AS last_session_at
+                FROM sessions
+                WHERE class_id = ?
+                """,
+                (cid,),
+            ).fetchone()
+
+            stu_rows = conn.execute(
+                """
+                SELECT st.id, st.roll_no, st.name, st.email, st.photo_path,
+                       COUNT(ar.id) AS total_sessions,
+                       SUM(CASE WHEN ar.status = 'Present' THEN 1 ELSE 0 END) AS present_count
+                FROM students st
+                LEFT JOIN attendance_records ar ON ar.student_id = st.id
+                WHERE st.class_id = ?
+                GROUP BY st.id
+                ORDER BY st.roll_no ASC
+                """,
+                (cid,),
+            ).fetchall()
+
+            students_summary = []
+            total_marks = 0
+            total_present = 0
+            below_75 = 0
+            for sr in stu_rows:
+                tot = sr["total_sessions"] or 0
+                pres = sr["present_count"] or 0
+                pct = round((pres / tot) * 100.0, 1) if tot > 0 else 0.0
+                total_marks += tot
+                total_present += pres
+                if tot > 0 and pct < 75.0:
+                    below_75 += 1
+                students_summary.append(
+                    {
+                        "student_id": sr["id"],
+                        "roll_no": sr["roll_no"],
+                        "name": sr["name"],
+                        "email": sr["email"],
+                        "photo_path": sr["photo_path"],
+                        "total_sessions": tot,
+                        "present_count": pres,
+                        "absent_count": tot - pres,
+                        "attendance_pct": pct,
+                        "eligible": tot == 0 or pct >= 75.0,
+                    }
+                )
+
+            class_rate = (
+                round((total_present / total_marks) * 100.0, 1)
+                if total_marks > 0
+                else 0.0
+            )
+            reports.append(
+                {
+                    "id": cid,
+                    "code": c["code"],
+                    "name": c["name"],
+                    "department": c["department"],
+                    "faculty": c["faculty"],
+                    "room": c["room"],
+                    "schedule": c["schedule"],
+                    "student_count": len(students_summary),
+                    "session_count": sess_info["session_count"] or 0,
+                    "last_session_at": sess_info["last_session_at"],
+                    "attendance_rate": class_rate,
+                    "below_75_count": below_75,
+                    "students": students_summary,
+                }
+            )
+        return reports
+
+
+def _hash_pw(password: str) -> str:
+    return hashlib.sha256(f"smartattend:{password}".encode()).hexdigest()
+
+
+def list_users() -> List[Dict[str, Any]]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT u.id, u.username, u.full_name, u.role, u.class_id, u.created_at,
+                   c.code AS class_code, c.name AS class_name
+            FROM users u
+            LEFT JOIN classes c ON c.id = u.class_id
+            ORDER BY u.id ASC
+            """
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def create_user(
+    username: str,
+    password: str,
+    full_name: str,
+    role: str,
+    class_id: Optional[int] = None,
+) -> Dict[str, Any]:
+    now = utc_now()
+    with get_conn() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO users (username, password_hash, full_name, role, class_id, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (username.strip().lower(), _hash_pw(password), full_name.strip(), role, class_id, now),
+        )
+        uid = int(cur.lastrowid)
+        row = conn.execute(
+            "SELECT id, username, full_name, role, class_id, created_at FROM users WHERE id = ?",
+            (uid,),
+        ).fetchone()
+        return dict(row)
+
+
+def update_user(
+    user_id: int,
+    username: str,
+    full_name: str,
+    role: str,
+    class_id: Optional[int] = None,
+    password: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    with get_conn() as conn:
+        if password:
+            conn.execute(
+                """
+                UPDATE users
+                SET username = ?, password_hash = ?, full_name = ?, role = ?, class_id = ?
+                WHERE id = ?
+                """,
+                (username.strip().lower(), _hash_pw(password), full_name.strip(), role, class_id, user_id),
+            )
+        else:
+            conn.execute(
+                """
+                UPDATE users
+                SET username = ?, full_name = ?, role = ?, class_id = ?
+                WHERE id = ?
+                """,
+                (username.strip().lower(), full_name.strip(), role, class_id, user_id),
+            )
+        row = conn.execute(
+            "SELECT id, username, full_name, role, class_id, created_at FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def delete_user(user_id: int) -> bool:
+    with get_conn() as conn:
+        cur = conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
+        return cur.rowcount > 0

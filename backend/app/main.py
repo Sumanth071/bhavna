@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import List, Optional
 
 import cv2
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -15,9 +15,9 @@ from .config import (
     DATA_DIR,
     DEFAULT_THRESHOLD,
     DEMO_DIR,
+    ENGINE_PROFILES,
     INTERVALS_TOTAL,
     MIN_INTERVALS_PRESENT,
-    PAPER_BENCHMARKS,
     PROJECT_INFO,
 )
 from .demo_seeder import ensure_demo_seeded, get_demo_cctv_frames
@@ -110,11 +110,46 @@ class LoginRequest(BaseModel):
     password: str
 
 
+class UserCreateRequest(BaseModel):
+    username: str
+    password: str
+    full_name: str
+    role: str
+    class_id: Optional[int] = None
+
+
+class UserUpdateRequest(BaseModel):
+    username: str
+    full_name: str
+    role: str
+    class_id: Optional[int] = None
+    password: Optional[str] = None
+
+
+class StudentUpdateRequest(BaseModel):
+    class_id: int
+    roll_no: str
+    name: str
+    email: str = ""
+    image_base64: Optional[str] = None
+
+
+def _require_role(x_user_role: Optional[str], allowed: tuple) -> None:
+    if x_user_role and x_user_role.lower() not in allowed:
+        raise HTTPException(
+            status_code=403,
+            detail=f"Permission denied for role '{x_user_role}'.",
+        )
+
+
 @app.post("/api/auth/login")
 def api_login(req: LoginRequest) -> dict:
     user = db.authenticate_user(req.username, req.password)
     if not user:
-        raise HTTPException(status_code=401, detail="Invalid credentials. Try admin@srgec.edu.in / admin123, faculty@srgec.edu.in / faculty123, or roll no + student123.")
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid credentials. Check your email/roll number and password.",
+        )
     return {"user": user}
 
 
@@ -125,7 +160,7 @@ def health() -> dict:
     return {
         "status": "ok",
         "detector": detector.backend_name,
-        "device": str(extractor.device),
+        "device": "CPU Acceleration",
         "resnet50_loaded": extractor.is_loaded("resnet50"),
         "vgg16_loaded": extractor.is_loaded("vgg16"),
         "sface_loaded": extractor.is_loaded("sface"),
@@ -144,7 +179,10 @@ def api_list_classes() -> list:
 
 
 @app.post("/api/classes")
-def api_create_class(req: CreateClassRequest) -> dict:
+def api_create_class(
+    req: CreateClassRequest, x_user_role: Optional[str] = Header(default=None)
+) -> dict:
+    _require_role(x_user_role, ("admin",))
     try:
         return db.create_class(
             code=req.code,
@@ -158,12 +196,100 @@ def api_create_class(req: CreateClassRequest) -> dict:
         raise HTTPException(status_code=400, detail=f"Could not create class: {exc}")
 
 
+@app.put("/api/classes/{class_id}")
+def api_update_class(
+    class_id: int,
+    req: CreateClassRequest,
+    x_user_role: Optional[str] = Header(default=None),
+) -> dict:
+    _require_role(x_user_role, ("admin",))
+    try:
+        updated = db.update_class(
+            class_id=class_id,
+            code=req.code,
+            name=req.name,
+            department=req.department,
+            faculty=req.faculty,
+            room=req.room,
+            schedule=req.schedule,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Could not update class: {exc}")
+    if not updated:
+        raise HTTPException(status_code=404, detail="Class not found")
+    return updated
+
+
 @app.delete("/api/classes/{class_id}")
-def api_delete_class(class_id: int) -> dict:
+def api_delete_class(
+    class_id: int, x_user_role: Optional[str] = Header(default=None)
+) -> dict:
+    _require_role(x_user_role, ("admin",))
     ok = db.delete_class(class_id)
     if not ok:
         raise HTTPException(status_code=404, detail="Class not found")
     return {"deleted": True, "id": class_id}
+
+
+@app.get("/api/users")
+def api_list_users(x_user_role: Optional[str] = Header(default=None)) -> list:
+    _require_role(x_user_role, ("admin",))
+    return db.list_users()
+
+
+@app.post("/api/users")
+def api_create_user(
+    req: UserCreateRequest, x_user_role: Optional[str] = Header(default=None)
+) -> dict:
+    _require_role(x_user_role, ("admin",))
+    if req.role not in ("admin", "hod", "teacher"):
+        raise HTTPException(status_code=400, detail="Role must be admin, hod, or teacher")
+    try:
+        return db.create_user(
+            username=req.username,
+            password=req.password,
+            full_name=req.full_name,
+            role=req.role,
+            class_id=req.class_id,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Could not create user: {exc}")
+
+
+@app.put("/api/users/{user_id}")
+def api_update_user(
+    user_id: int,
+    req: UserUpdateRequest,
+    x_user_role: Optional[str] = Header(default=None),
+) -> dict:
+    _require_role(x_user_role, ("admin",))
+    if req.role not in ("admin", "hod", "teacher"):
+        raise HTTPException(status_code=400, detail="Role must be admin, hod, or teacher")
+    try:
+        updated = db.update_user(
+            user_id=user_id,
+            username=req.username,
+            full_name=req.full_name,
+            role=req.role,
+            class_id=req.class_id,
+            password=req.password or None,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Could not update user: {exc}")
+    if not updated:
+        raise HTTPException(status_code=404, detail="User not found")
+    return updated
+
+
+@app.delete("/api/users/{user_id}")
+def api_delete_user(
+    user_id: int, x_user_role: Optional[str] = Header(default=None)
+) -> dict:
+    _require_role(x_user_role, ("admin",))
+    ok = db.delete_user(user_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="User not found")
+    return {"deleted": True, "id": user_id}
 
 
 @app.get("/api/students/{student_id}/attendance")
@@ -254,8 +380,62 @@ def api_enroll_student_webcam(req: EnrollBase64Request) -> dict:
     }
 
 
+@app.put("/api/students/{student_id}")
+def api_update_student(
+    student_id: int,
+    req: StudentUpdateRequest,
+    x_user_role: Optional[str] = Header(default=None),
+) -> dict:
+    _require_role(x_user_role, ("admin", "teacher"))
+    existing = db.get_student(student_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Student not found")
+
+    if req.image_base64:
+        img = decode_base64_image(req.image_base64)
+        st = enroll_student_from_image(
+            class_id=req.class_id,
+            roll_no=req.roll_no.strip(),
+            name=req.name.strip(),
+            email=req.email.strip(),
+            img_bgr=img,
+            is_demo=existing.get("is_demo", 0),
+            extract_vgg=False,
+        )
+        # If roll_no/class changed and upsert created a new row, keep existing clean
+        if st["id"] != student_id:
+            db.delete_student(student_id)
+        return {
+            "id": st["id"],
+            "class_id": st["class_id"],
+            "roll_no": st["roll_no"],
+            "name": st["name"],
+            "email": st["email"],
+            "photo_path": st["photo_path"],
+            "augmented_paths": st["augmented_paths"],
+            "augmentation_count": len(st["augmented_paths"]),
+        }
+
+    try:
+        updated = db.update_student_meta(
+            student_id=student_id,
+            class_id=req.class_id,
+            roll_no=req.roll_no,
+            name=req.name,
+            email=req.email,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Could not update student: {exc}")
+    if not updated:
+        raise HTTPException(status_code=404, detail="Student not found")
+    return updated
+
+
 @app.delete("/api/students/{student_id}")
-def api_delete_student(student_id: int) -> dict:
+def api_delete_student(
+    student_id: int, x_user_role: Optional[str] = Header(default=None)
+) -> dict:
+    _require_role(x_user_role, ("admin", "teacher"))
     ok = db.delete_student(student_id)
     if not ok:
         raise HTTPException(status_code=404, detail="Student not found")
@@ -272,10 +452,13 @@ def api_quick_demo(req: QuickDemoRequest) -> dict:
     if not frames:
         raise HTTPException(status_code=500, detail="Demo CCTV frames unavailable")
 
-    model_names = {"resnet50": "ResNet-50", "vgg16": "VGG-16", "sface": "SFace CNN"}
-    model_label = model_names.get(req.model_type.lower(), req.model_type)
-    pca_label = "+ PCA" if req.use_pca else "(Raw)"
-    title = req.title or f"CCTV Quick Demo · {model_label} {pca_label}"
+    profile_names = {
+        "resnet50": "High Accuracy",
+        "vgg16": "Deep Scan",
+        "sface": "Fast Scan",
+    }
+    mode_label = profile_names.get(req.model_type.lower(), "Standard")
+    title = req.title or f"Classroom CCTV Scan · {mode_label}"
 
     return run_multi_interval_session(
         class_id=req.class_id,
@@ -386,12 +569,66 @@ def api_get_session(session_id: int) -> dict:
     return detail
 
 
+@app.get("/api/reports/classes")
+def api_class_reports(class_id: Optional[int] = None) -> list:
+    return db.get_class_reports(class_id=class_id)
+
+
+@app.get("/api/classes/{class_id}/export")
+def api_export_class_csv(class_id: int):
+    reports = db.get_class_reports(class_id=class_id)
+    if not reports:
+        raise HTTPException(status_code=404, detail="Class not found")
+    cls = reports[0]
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(
+        [
+            "Class Code",
+            "Class Name",
+            "Faculty",
+            "Roll No",
+            "Student Name",
+            "Present Sessions",
+            "Total Sessions",
+            "Attendance %",
+            "Eligibility (>=75%)",
+        ]
+    )
+    for st in cls["students"]:
+        writer.writerow(
+            [
+                cls["code"],
+                cls["name"],
+                cls["faculty"],
+                st["roll_no"],
+                st["name"],
+                st["present_count"],
+                st["total_sessions"],
+                st["attendance_pct"],
+                "Eligible" if st["eligible"] else "Below 75%",
+            ]
+        )
+    buf.seek(0)
+    filename = f"class_report_{cls['code']}.csv"
+    return StreamingResponse(
+        iter([buf.getvalue()]),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
 @app.get("/api/sessions/{session_id}/export")
 def api_export_session_csv(session_id: int):
     detail = db.get_session_detail(session_id)
     if not detail:
         raise HTTPException(status_code=404, detail="Session not found")
 
+    profile_map = {
+        "resnet50": "High Accuracy",
+        "vgg16": "Deep Scan",
+        "sface": "Fast Scan",
+    }
     buf = io.StringIO()
     writer = csv.writer(buf)
     writer.writerow(
@@ -399,14 +636,12 @@ def api_export_session_csv(session_id: int):
             "Session ID",
             "Class Code",
             "Class Name",
-            "Model",
-            "PCA Enabled",
+            "Scan Profile",
             "Roll No",
             "Student Name",
-            "Intervals Matched",
+            "Intervals Verified",
             "Total Intervals",
-            "Max Cosine Similarity",
-            "Avg Cosine Similarity",
+            "Match Confidence",
             "Status",
             "Manual Override",
             "Timestamp",
@@ -418,14 +653,12 @@ def api_export_session_csv(session_id: int):
                 detail["id"],
                 detail["class_code"],
                 detail["class_name"],
-                detail["model_type"],
-                "Yes" if detail["use_pca"] else "No",
+                profile_map.get(detail["model_type"], "Standard"),
                 rec["roll_no"],
                 rec["student_name"],
                 rec["intervals_matched"],
                 rec["total_intervals"],
                 rec["max_similarity"],
-                rec["avg_similarity"],
                 rec["status"],
                 "Yes" if rec["manual_override"] else "No",
                 rec["updated_at"],
@@ -441,8 +674,24 @@ def api_export_session_csv(session_id: int):
     )
 
 
+@app.delete("/api/sessions/{session_id}")
+def api_delete_session(
+    session_id: int, x_user_role: Optional[str] = Header(default=None)
+) -> dict:
+    _require_role(x_user_role, ("admin", "teacher"))
+    ok = db.delete_session(session_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Session not found")
+    return {"deleted": True, "id": session_id}
+
+
 @app.patch("/api/attendance/{record_id}")
-def api_override_attendance(record_id: int, req: OverrideRequest) -> dict:
+def api_override_attendance(
+    record_id: int,
+    req: OverrideRequest,
+    x_user_role: Optional[str] = Header(default=None),
+) -> dict:
+    _require_role(x_user_role, ("admin", "teacher"))
     if req.status not in ("Present", "Absent"):
         raise HTTPException(status_code=400, detail="Status must be Present or Absent")
     updated = db.toggle_attendance_override(record_id, req.status)
@@ -452,7 +701,12 @@ def api_override_attendance(record_id: int, req: OverrideRequest) -> dict:
 
 
 @app.get("/api/analytics")
-def api_analytics(class_id: int = 1, model_type: str = "resnet50") -> dict:
+def api_analytics(
+    class_id: int = 1,
+    model_type: str = "resnet50",
+    x_user_role: Optional[str] = Header(default=None),
+) -> dict:
+    _require_role(x_user_role, ("admin",))
     students = db.list_students(class_id)
     students = ensure_student_model_embeddings(students, model_type)
     pca_state = fit_student_gallery(students, model_type=model_type, use_pca=True)
@@ -468,7 +722,7 @@ def api_analytics(class_id: int = 1, model_type: str = "resnet50") -> dict:
             "retained_variance": pca_state.retained_variance,
             "variance_curve": pca_state.variance_curve,
         },
-        "paper_benchmarks": PAPER_BENCHMARKS,
+        "engine_profiles": ENGINE_PROFILES,
         "recent_sessions": sessions[:10],
     }
 

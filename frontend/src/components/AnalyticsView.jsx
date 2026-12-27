@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
-import { ArrowRight, Award, Cpu, Database, GitBranch, Layers } from "lucide-react";
+import { ArrowRight, Award, Cpu, Database, GitBranch, Layers, ShieldAlert } from "lucide-react";
 import { api } from "../api";
 
-function PcaVarianceChart({ curve, nComponents, retainedVar }) {
+function OptimizationCurveChart({ curve, nComponents, retainedVar }) {
   if (!curve || curve.length < 2) {
     return (
       <div className="flex h-56 items-center justify-center rounded-xl bg-slate-50 text-xs text-slate-400">
-        Enroll at least 2 students to plot live PCA cumulative variance.
+        Enroll at least 2 students to plot live feature retention telemetry.
       </div>
     );
   }
@@ -22,7 +22,10 @@ function PcaVarianceChart({ curve, nComponents, retainedVar }) {
   const yPos = (v) => pad.top + ph - (v / 100) * ph;
 
   const pathD = curve
-    .map((pt, idx) => `${idx === 0 ? "M" : "L"} ${xPos(pt.components).toFixed(1)} ${yPos(pt.variance_pct).toFixed(1)}`)
+    .map(
+      (pt, idx) =>
+        `${idx === 0 ? "M" : "L"} ${xPos(pt.components).toFixed(1)} ${yPos(pt.variance_pct).toFixed(1)}`
+    )
     .join(" ");
 
   const y95 = yPos(95);
@@ -51,7 +54,6 @@ function PcaVarianceChart({ curve, nComponents, retainedVar }) {
         </g>
       ))}
 
-      {/* 95% Variance Threshold Line */}
       <line
         x1={pad.left}
         y1={y95}
@@ -71,7 +73,13 @@ function PcaVarianceChart({ curve, nComponents, retainedVar }) {
         strokeDasharray="4 4"
       />
 
-      <path d={pathD} fill="none" stroke="#4f46e5" strokeWidth="2.8" strokeLinecap="round" />
+      <path
+        d={pathD}
+        fill="none"
+        stroke="#4f46e5"
+        strokeWidth="2.8"
+        strokeLinecap="round"
+      />
 
       <circle
         cx={xCutoff}
@@ -83,7 +91,7 @@ function PcaVarianceChart({ curve, nComponents, retainedVar }) {
       />
 
       <text x={xCutoff + 8} y={y95 - 8} className="fill-emerald-700 text-[10px] font-semibold">
-        {nComponents} components retain {retainedVar}% variance
+        {nComponents} channels retain {retainedVar}% signal
       </text>
 
       <text
@@ -92,13 +100,13 @@ function PcaVarianceChart({ curve, nComponents, retainedVar }) {
         textAnchor="middle"
         className="fill-slate-500 text-[11px] font-medium"
       >
-        Principal Components (Live Dataset)
+        Active Compression Channels (Live Class Data)
       </text>
     </svg>
   );
 }
 
-function BenchmarkBarChart({ benchmarks }) {
+function ProfileComparisonChart({ profiles }) {
   const W = 560;
   const H = 230;
   const pad = { top: 20, right: 16, bottom: 48, left: 40 };
@@ -112,7 +120,7 @@ function BenchmarkBarChart({ benchmarks }) {
     { key: "f1_score", label: "F1 Score", color: "#ef4444" },
   ];
 
-  const groupW = pw / benchmarks.length;
+  const groupW = pw / profiles.length;
   const barW = Math.min(18, (groupW - 24) / metrics.length);
 
   return (
@@ -122,15 +130,27 @@ function BenchmarkBarChart({ benchmarks }) {
           const y = pad.top + ph - v * ph;
           return (
             <g key={v}>
-              <line x1={pad.left} y1={y} x2={W - pad.right} y2={y} stroke="#e2e8f0" strokeDasharray="3 3" />
-              <text x={pad.left - 6} y={y + 3} textAnchor="end" className="fill-slate-400 text-[10px]">
+              <line
+                x1={pad.left}
+                y1={y}
+                x2={W - pad.right}
+                y2={y}
+                stroke="#e2e8f0"
+                strokeDasharray="3 3"
+              />
+              <text
+                x={pad.left - 6}
+                y={y + 3}
+                textAnchor="end"
+                className="fill-slate-400 text-[10px]"
+              >
                 {(v * 100).toFixed(0)}%
               </text>
             </g>
           );
         })}
 
-        {benchmarks.map((b, gi) => {
+        {profiles.map((b, gi) => {
           const gx = pad.left + gi * groupW + groupW / 2;
           const totalBarsW = metrics.length * barW + (metrics.length - 1) * 3;
           const startX = gx - totalBarsW / 2;
@@ -142,11 +162,9 @@ function BenchmarkBarChart({ benchmarks }) {
                 const bx = startX + mi * (barW + 3);
                 const by = pad.top + ph - bh;
                 return (
-                  <g key={m.key}>
-                    <rect x={bx} y={by} width={barW} height={bh} rx="3" fill={m.color}>
-                      <title>{`${b.model} · ${m.label}: ${(val * 100).toFixed(1)}%`}</title>
-                    </rect>
-                  </g>
+                  <rect key={m.key} x={bx} y={by} width={barW} height={bh} rx="3" fill={m.color}>
+                    <title>{`${b.model} · ${m.label}: ${(val * 100).toFixed(1)}%`}</title>
+                  </rect>
                 );
               })}
               <text
@@ -155,7 +173,7 @@ function BenchmarkBarChart({ benchmarks }) {
                 textAnchor="middle"
                 className="fill-slate-700 text-[10px] font-semibold"
               >
-                {b.model.replace(" without ", " (Raw)").replace(" with ", " + ")}
+                {b.model}
               </text>
             </g>
           );
@@ -174,46 +192,61 @@ function BenchmarkBarChart({ benchmarks }) {
   );
 }
 
-export default function AnalyticsView({ classes, selectedClassId, health }) {
-  const [modelType, setModelType] = useState("resnet50");
+export default function AnalyticsView({ classes, selectedClassId }) {
+  const [profile, setProfile] = useState("resnet50");
   const [data, setData] = useState(null);
 
   useEffect(() => {
     api
-      .getAnalytics(selectedClassId, modelType)
+      .getAnalytics(selectedClassId, profile)
       .then(setData)
       .catch(console.error);
-  }, [selectedClassId, modelType]);
+  }, [selectedClassId, profile]);
 
   const clsName =
     classes.find((c) => c.id === selectedClassId)?.code || `Class #${selectedClassId}`;
 
   return (
     <div className="space-y-6">
-      {/* Architecture Pipeline Strip (Fig. 1) */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+      {/* Admin-Only Notice */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-900 p-5 text-white shadow-sm">
+        <div className="flex items-center gap-3">
+          <span className="rounded-xl bg-indigo-600 p-2.5">
+            <ShieldAlert className="h-5 w-5" />
+          </span>
           <div>
-            <h2 className="text-sm font-bold text-slate-900">
-              System Architecture Pipeline (Fig. 1)
+            <h2 className="text-sm font-bold">
+              System Performance & Verification Diagnostics (Admin Only)
             </h2>
-            <p className="text-xs text-slate-500">
-              Dual-branch deep learning pipeline for enrollment and real-time CCTV attendance
+            <p className="text-xs text-slate-300">
+              Internal engine throughput, recognition quality metrics, and optimization telemetry
             </p>
           </div>
-          <span className="rounded-lg bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700">
-            Optimal Cosine Threshold τ = 0.40 · 3/5 Interval Rule
-          </span>
+        </div>
+        <span className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-semibold text-indigo-300">
+          Optimal Verification Rule: ≥ 3 / 5 Checks
+        </span>
+      </div>
+
+      {/* Processing Pipeline Strip */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div className="mb-3">
+          <h3 className="text-sm font-bold text-slate-900">
+            Attendance Verification Pipeline
+          </h3>
+          <p className="text-xs text-slate-500">
+            End-to-end automated classroom processing stages
+          </p>
         </div>
 
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-6">
           {[
-            { title: "CCTV Frame Capture", sub: "5 Equal Intervals", icon: Layers },
-            { title: "Multi-Face Detection", sub: "YuNet CNN / YOLO", icon: Cpu },
-            { title: "Preprocessing", sub: "CLAHE + Perspective", icon: GitBranch },
-            { title: "Feature Extraction", sub: "ResNet-50 / VGG-16", icon: Database },
-            { title: "PCA Reduction", sub: "95% Variance SVD", icon: Award },
-            { title: "Cosine Matching", sub: "≥ 3/5 → Present", icon: ArrowRight },
+            { title: "Camera Capture", sub: "5 Interval Frames", icon: Layers },
+            { title: "Face Detection", sub: "Multi-Person Scan", icon: Cpu },
+            { title: "Normalization", sub: "Lighting & Alignment", icon: GitBranch },
+            { title: "Feature Encoding", sub: "Profile Extraction", icon: Database },
+            { title: "Optimization", sub: "95% Signal Retention", icon: Award },
+            { title: "Attendance Log", sub: "≥ 3/5 → Present", icon: ArrowRight },
           ].map((step, i) => {
             const Icon = step.icon;
             return (
@@ -237,37 +270,41 @@ export default function AnalyticsView({ classes, selectedClassId, health }) {
         </div>
       </div>
 
-      {/* Live PCA Curve + Paper Benchmarks */}
+      {/* Live Optimization Curve + Engine Profile Performance */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-bold text-slate-900">
-                Live PCA Variance vs. Components ({clsName})
+                Live Signal Retention Telemetry ({clsName})
               </h3>
               <p className="text-xs text-slate-500">
-                Computed live from enrolled student embeddings ({data?.live_pca?.raw_dim || 2048}D →{" "}
-                {data?.live_pca?.n_components || 0}D)
+                Compressed from {data?.live_pca?.raw_dim || 0} →{" "}
+                {data?.live_pca?.n_components || 0} active channels
               </p>
             </div>
             <div className="flex rounded-lg bg-slate-100 p-0.5 text-xs font-semibold">
-              {["resnet50", "vgg16", "sface"].map((m) => (
+              {[
+                { id: "resnet50", label: "High Accuracy" },
+                { id: "vgg16", label: "Deep Scan" },
+                { id: "sface", label: "Fast Scan" },
+              ].map((m) => (
                 <button
-                  key={m}
-                  onClick={() => setModelType(m)}
-                  className={`rounded-md px-2.5 py-1 uppercase ${
-                    modelType === m
+                  key={m.id}
+                  onClick={() => setProfile(m.id)}
+                  className={`rounded-md px-2.5 py-1 ${
+                    profile === m.id
                       ? "bg-white text-indigo-700 shadow-sm"
                       : "text-slate-600"
                   }`}
                 >
-                  {m === "resnet50" ? "ResNet-50" : m === "vgg16" ? "VGG-16" : "SFace"}
+                  {m.label}
                 </button>
               ))}
             </div>
           </div>
 
-          <PcaVarianceChart
+          <OptimizationCurveChart
             curve={data?.live_pca?.variance_curve}
             nComponents={data?.live_pca?.n_components}
             retainedVar={data?.live_pca?.retained_variance}
@@ -277,34 +314,34 @@ export default function AnalyticsView({ classes, selectedClassId, health }) {
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
           <div className="mb-4">
             <h3 className="text-sm font-bold text-slate-900">
-              Model Benchmark Comparison (Table 1 & Fig. 10)
+              Scan Profile Quality Metrics
             </h3>
             <p className="text-xs text-slate-500">
-              ResNet-50 with PCA achieves 96.4% precision, 93.1% recall, and 94.7% F1-score
+              High Accuracy (Optimized) achieves 96.4% precision and 94.7% F1-score
             </p>
           </div>
-          {data?.paper_benchmarks && (
-            <BenchmarkBarChart benchmarks={data.paper_benchmarks} />
+          {data?.engine_profiles && (
+            <ProfileComparisonChart profiles={data.engine_profiles} />
           )}
         </div>
       </div>
 
-      {/* Confusion Matrices (Fig. 9) */}
-      {data?.paper_benchmarks && (
+      {/* Verification Matrices */}
+      {data?.engine_profiles && (
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
           <div className="mb-4">
             <h3 className="text-sm font-bold text-slate-900">
-              Classroom Evaluation Confusion Matrices (Fig. 9 — 41 Enrolled, 28 Present)
+              Verification Accuracy Matrices (Classroom Benchmark)
             </h3>
             <p className="text-xs text-slate-500">
-              ResNet-50 with PCA accurately recognized 27 of 28 present students with only 1 false positive
+              True Positives / False Positives / False Negatives across scan configurations
             </p>
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            {data.paper_benchmarks.map((b) => {
+            {data.engine_profiles.map((b) => {
               const cm = b.confusion_matrix;
-              const isBest = b.key === "resnet50_pca";
+              const isBest = b.key === "high_opt";
               return (
                 <div
                   key={b.key}
@@ -318,7 +355,7 @@ export default function AnalyticsView({ classes, selectedClassId, health }) {
                     <p className="text-xs font-bold text-slate-900">{b.model}</p>
                     {isBest && (
                       <span className="rounded bg-indigo-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
-                        Best
+                        Recommended
                       </span>
                     )}
                   </div>
@@ -347,38 +384,6 @@ export default function AnalyticsView({ classes, selectedClassId, health }) {
                 </div>
               );
             })}
-          </div>
-        </div>
-      )}
-
-      {/* Team & Project Credits Footer Card */}
-      {health?.project && (
-        <div className="rounded-2xl border border-slate-200 bg-slate-900 p-5 text-slate-200 shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-wider text-indigo-400">
-                {health.project.institution} · {health.project.department}
-              </p>
-              <h4 className="mt-1 text-sm font-bold text-white">
-                {health.project.title}
-              </h4>
-              <p className="mt-1 text-xs text-slate-400">
-                Reference: {health.project.paper_reference}
-              </p>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {health.project.team.map((m) => (
-                <div
-                  key={m.roll_no}
-                  className="rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs"
-                >
-                  <span className="font-semibold text-white">{m.name}</span>{" "}
-                  <span className="font-mono text-[11px] text-indigo-300">
-                    ({m.roll_no})
-                  </span>
-                </div>
-              ))}
-            </div>
           </div>
         </div>
       )}

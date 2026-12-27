@@ -3,13 +3,21 @@ import { api } from "./api";
 import LoginView from "./components/LoginView";
 import Navbar from "./components/Navbar";
 import DashboardView from "./components/DashboardView";
+import UserManagementView from "./components/UserManagementView";
+import ClassReportsView from "./components/ClassReportsView";
 import LiveClassroomView from "./components/LiveClassroomView";
 import AttendanceRegisterView from "./components/AttendanceRegisterView";
 import StudentDatabaseView from "./components/StudentDatabaseView";
 import StudentPortalView from "./components/StudentPortalView";
 import AnalyticsView from "./components/AnalyticsView";
 
-const STORAGE_KEY = "smartattend_user_v1";
+const STORAGE_KEY = "smartattend_user_v2";
+
+function defaultTabForRole(role) {
+  if (role === "student") return "student_portal";
+  if (role === "hod") return "class_reports";
+  return "dashboard";
+}
 
 export default function App() {
   const [user, setUser] = useState(() => {
@@ -20,10 +28,8 @@ export default function App() {
       return null;
     }
   });
-  const [activeTab, setActiveTab] = useState(() =>
-    user?.role === "student" ? "student_portal" : "dashboard"
-  );
-  const [liveInitialMode, setLiveInitialMode] = useState("quick_demo");
+  const [activeTab, setActiveTab] = useState(() => defaultTabForRole(user?.role));
+  const [liveInitialMode, setLiveInitialMode] = useState("webcam");
   const [health, setHealth] = useState(null);
   const [classes, setClasses] = useState([]);
   const [selectedClassId, setSelectedClassId] = useState(1);
@@ -55,7 +61,7 @@ export default function App() {
       // ignore storage errors
     }
     if (loggedUser.class_id) setSelectedClassId(loggedUser.class_id);
-    setActiveTab(loggedUser.role === "student" ? "student_portal" : "dashboard");
+    setActiveTab(defaultTabForRole(loggedUser.role));
   };
 
   const handleLogout = () => {
@@ -96,7 +102,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
+    <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900">
       <Navbar
         activeTab={activeTab}
         setActiveTab={setActiveTab}
@@ -105,8 +111,8 @@ export default function App() {
         health={health}
       />
 
-      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
-        {activeTab === "dashboard" && role !== "student" && (
+      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6">
+        {activeTab === "dashboard" && (role === "admin" || role === "teacher") && (
           <DashboardView
             role={role}
             classes={classes}
@@ -118,7 +124,18 @@ export default function App() {
           />
         )}
 
-        {activeTab === "live" && role !== "student" && (
+        {activeTab === "users" && role === "admin" && (
+          <UserManagementView classes={classes} currentUser={user} />
+        )}
+
+        {activeTab === "class_reports" && (role === "admin" || role === "hod") && (
+          <ClassReportsView
+            selectedClassId={selectedClassId}
+            setSelectedClassId={setSelectedClassId}
+          />
+        )}
+
+        {activeTab === "live" && role === "teacher" && (
           <LiveClassroomView
             classes={classes}
             selectedClassId={selectedClassId}
@@ -129,17 +146,20 @@ export default function App() {
           />
         )}
 
-        {activeTab === "register" && role !== "student" && (
-          <AttendanceRegisterView
-            classes={classes}
-            selectedClassId={selectedClassId}
-            setSelectedClassId={setSelectedClassId}
-            activeSessionId={activeSessionId}
-            setActiveSessionId={setActiveSessionId}
-          />
-        )}
+        {activeTab === "register" &&
+          (role === "admin" || role === "hod" || role === "teacher") && (
+            <AttendanceRegisterView
+              role={role}
+              classes={classes}
+              selectedClassId={selectedClassId}
+              setSelectedClassId={setSelectedClassId}
+              activeSessionId={activeSessionId}
+              setActiveSessionId={setActiveSessionId}
+              onSessionDeleted={handleDataChanged}
+            />
+          )}
 
-        {activeTab === "students" && role !== "student" && (
+        {activeTab === "students" && (role === "admin" || role === "teacher") && (
           <StudentDatabaseView
             role={role}
             classes={classes}
@@ -149,21 +169,18 @@ export default function App() {
           />
         )}
 
-        {activeTab === "student_portal" && (
-          <StudentPortalView
-            classes={classes}
-            initialStudentId={user.student_id}
-          />
+        {activeTab === "student_portal" && role === "student" && (
+          <StudentPortalView classes={classes} initialStudentId={user.student_id} />
         )}
 
-        {activeTab === "analytics" && (
-          <AnalyticsView
-            classes={classes}
-            selectedClassId={selectedClassId}
-            health={health}
-          />
+        {activeTab === "analytics" && role === "admin" && (
+          <AnalyticsView classes={classes} selectedClassId={selectedClassId} />
         )}
       </main>
+
+      <footer className="border-t border-slate-200 bg-white py-4 text-center text-xs text-slate-400 print:hidden">
+        SmartAttend · Institutional Attendance & Monitoring Suite
+      </footer>
     </div>
   );
 }

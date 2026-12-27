@@ -1,28 +1,33 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   Check,
-  Clock,
   Download,
   Minus,
+  Printer,
+  RefreshCw,
   Search,
+  Trash2,
   UserCheck,
   UserX,
-  RefreshCw,
 } from "lucide-react";
 import { api } from "../api";
 
 export default function AttendanceRegisterView({
+  role = "teacher",
   classes,
   selectedClassId,
   setSelectedClassId,
   activeSessionId,
   setActiveSessionId,
+  onSessionDeleted,
 }) {
   const [sessions, setSessions] = useState([]);
   const [detail, setDetail] = useState(null);
   const [loading, setLoading] = useState(false);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
+
+  const canOverride = role === "teacher" || role === "admin";
 
   const loadSessions = async () => {
     try {
@@ -66,6 +71,19 @@ export default function AttendanceRegisterView({
       const updated = await api.getSessionDetail(activeSessionId);
       setDetail(updated);
       loadSessions();
+    } catch (err) {
+      alert(err.message);
+    }
+  };
+
+  const handleDeleteSession = async () => {
+    if (!detail) return;
+    if (!window.confirm(`Delete Session #${detail.id} (${detail.title})?`)) return;
+    try {
+      await api.deleteSession(detail.id);
+      setActiveSessionId(null);
+      await loadSessions();
+      onSessionDeleted?.();
     } catch (err) {
       alert(err.message);
     }
@@ -117,7 +135,7 @@ export default function AttendanceRegisterView({
 
           <div>
             <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-              Attendance Session
+              Session Report
             </label>
             <select
               value={activeSessionId || ""}
@@ -139,13 +157,20 @@ export default function AttendanceRegisterView({
         </div>
 
         {detail && (
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 print:hidden">
             <button
               onClick={loadSessions}
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
             >
               <RefreshCw className="h-3.5 w-3.5" />
               Refresh
+            </button>
+            <button
+              onClick={() => window.print()}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <Printer className="h-3.5 w-3.5" />
+              Print
             </button>
             <a
               href={`/api/sessions/${detail.id}/export`}
@@ -154,6 +179,15 @@ export default function AttendanceRegisterView({
               <Download className="h-4 w-4" />
               Export CSV
             </a>
+            {canOverride && (
+              <button
+                onClick={handleDeleteSession}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Delete
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -161,10 +195,12 @@ export default function AttendanceRegisterView({
       {!detail && !loading && (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center">
           <p className="text-sm font-semibold text-slate-700">
-            No attendance sessions found for this class yet.
+            No attendance sessions recorded for this class yet.
           </p>
           <p className="mt-1 text-xs text-slate-500">
-            Go to Live Classroom and run Quick CCTV Demo, Webcam Capture, or Upload a Classroom Photo.
+            {canOverride
+              ? "Go to Take Attendance to capture live camera or classroom check-ins."
+              : "Sessions taken by faculty will appear here for review."}
           </p>
         </div>
       )}
@@ -176,12 +212,12 @@ export default function AttendanceRegisterView({
               <p className="text-xs font-medium text-slate-500">Total Enrolled</p>
               <p className="mt-1 text-2xl font-bold text-slate-900">{stats.total}</p>
               <p className="mt-1 text-[11px] text-slate-400">
-                {detail.class_code} · {detail.room}
+                {detail.class_code} · Room {detail.room}
               </p>
             </div>
             <div className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4 shadow-sm">
               <div className="flex items-center justify-between">
-                <p className="text-xs font-medium text-emerald-700">Marked Present</p>
+                <p className="text-xs font-medium text-emerald-700">Present</p>
                 <UserCheck className="h-4 w-4 text-emerald-600" />
               </div>
               <p className="mt-1 text-2xl font-bold text-emerald-700">{stats.present}</p>
@@ -191,24 +227,21 @@ export default function AttendanceRegisterView({
             </div>
             <div className="rounded-2xl border border-rose-200 bg-rose-50/40 p-4 shadow-sm">
               <div className="flex items-center justify-between">
-                <p className="text-xs font-medium text-rose-700">Marked Absent</p>
+                <p className="text-xs font-medium text-rose-700">Absent</p>
                 <UserX className="h-4 w-4 text-rose-600" />
               </div>
               <p className="mt-1 text-2xl font-bold text-rose-700">{stats.absent}</p>
               <p className="mt-1 text-[11px] text-rose-600">
-                &lt; {detail.min_intervals}/{detail.intervals_total} intervals verified
+                Below {detail.min_intervals}/{detail.intervals_total} checks
               </p>
             </div>
             <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-              <div className="flex items-center justify-between">
-                <p className="text-xs font-medium text-slate-500">Model & Latency</p>
-                <Clock className="h-4 w-4 text-indigo-600" />
-              </div>
-              <p className="mt-1 text-xl font-bold text-slate-900">
-                {detail.avg_inference_ms} ms
+              <p className="text-xs font-medium text-slate-500">Faculty & Room</p>
+              <p className="mt-1 truncate text-sm font-bold text-slate-900">
+                {detail.faculty}
               </p>
               <p className="mt-1 text-[11px] text-slate-500">
-                {detail.model_type.toUpperCase()} {detail.use_pca ? `+ PCA (${detail.pca_components}D)` : "(Raw)"} · τ={detail.threshold}
+                {detail.intervals_total} verification intervals
               </p>
             </div>
           </div>
@@ -250,11 +283,13 @@ export default function AttendanceRegisterView({
                     <th className="px-5 py-3">Student</th>
                     <th className="px-4 py-3">Roll No</th>
                     <th className="px-4 py-3">
-                      5-Interval Verification (≥ {detail.min_intervals}/{detail.intervals_total})
+                      Verification Checks (≥ {detail.min_intervals}/{detail.intervals_total})
                     </th>
-                    <th className="px-4 py-3">Cosine Similarity</th>
+                    <th className="px-4 py-3">Match Confidence</th>
                     <th className="px-4 py-3">Status</th>
-                    <th className="px-5 py-3 text-right">Teacher Audit</th>
+                    {canOverride && (
+                      <th className="px-5 py-3 text-right print:hidden">Audit</th>
+                    )}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -285,7 +320,7 @@ export default function AttendanceRegisterView({
                             {rec.interval_hits.map((hit, idx) => (
                               <span
                                 key={idx}
-                                title={`Interval ${idx + 1}: ${hit ? "Matched" : "Not detected"}`}
+                                title={`Check ${idx + 1}: ${hit ? "Verified" : "Not detected"}`}
                                 className={`inline-flex h-6 w-6 items-center justify-center rounded-md text-[10px] font-bold ${
                                   hit
                                     ? "bg-emerald-100 text-emerald-700"
@@ -335,14 +370,16 @@ export default function AttendanceRegisterView({
                             )}
                           </div>
                         </td>
-                        <td className="px-5 py-3 text-right">
-                          <button
-                            onClick={() => handleToggleOverride(rec)}
-                            className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-                          >
-                            Mark {isPresent ? "Absent" : "Present"}
-                          </button>
-                        </td>
+                        {canOverride && (
+                          <td className="px-5 py-3 text-right print:hidden">
+                            <button
+                              onClick={() => handleToggleOverride(rec)}
+                              className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                            >
+                              Mark {isPresent ? "Absent" : "Present"}
+                            </button>
+                          </td>
+                        )}
                       </tr>
                     );
                   })}

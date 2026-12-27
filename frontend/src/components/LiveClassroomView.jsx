@@ -20,7 +20,7 @@ export default function LiveClassroomView({
   classes,
   selectedClassId,
   setSelectedClassId,
-  initialMode = "quick_demo",
+  initialMode = "webcam",
   onSessionComplete,
   onStudentsChanged,
 }) {
@@ -28,7 +28,7 @@ export default function LiveClassroomView({
   const [usePca, setUsePca] = useState(true);
   const [threshold, setThreshold] = useState(0.65);
   const [minIntervals, setMinIntervals] = useState(3);
-  const [captureMode, setCaptureMode] = useState(initialMode); // quick_demo | webcam | upload
+  const [captureMode, setCaptureMode] = useState(initialMode); // webcam | quick_demo | upload
 
   const [running, setRunning] = useState(false);
   const [progressText, setProgressText] = useState("");
@@ -57,6 +57,7 @@ export default function LiveClassroomView({
   const [quickSnap, setQuickSnap] = useState("");
   const [quickRoll, setQuickRoll] = useState("");
   const [quickName, setQuickName] = useState("");
+  const [quickErr, setQuickErr] = useState("");
   const [quickSaving, setQuickSaving] = useState(false);
 
   // Upload state
@@ -108,7 +109,6 @@ export default function LiveClassroomView({
     const video = videoRef.current;
     if (!canvas || !video || !video.videoWidth || !video.videoHeight) return;
 
-    // Match canvas size to rendered element box so object-contain maps cleanly
     const cw = video.clientWidth || video.videoWidth;
     const ch = video.clientHeight || video.videoHeight;
     canvas.width = cw;
@@ -136,7 +136,6 @@ export default function LiveClassroomView({
       ctx.lineWidth = 3;
       ctx.strokeRect(x, y, w, h);
 
-      // Corner ticks
       const tick = Math.max(8, Math.min(w, h) * 0.2);
       ctx.lineWidth = 4;
       ctx.beginPath();
@@ -156,7 +155,7 @@ export default function LiveClassroomView({
 
       const label = d.matched
         ? `${d.name} (${(d.similarity * 100).toFixed(0)}%)`
-        : `Unknown (${(d.similarity * 100).toFixed(0)}%)`;
+        : `Unrecognized (${(d.similarity * 100).toFixed(0)}%)`;
       ctx.font = "700 13px Inter, sans-serif";
       const tw = ctx.measureText(label).width + 14;
       const ly = Math.max(24, y);
@@ -219,7 +218,7 @@ export default function LiveClassroomView({
       }, 60);
     } catch {
       setErrorMsg(
-        "Camera permission denied or no webcam found. You can still use Quick CCTV Demo or Upload Photo/Video."
+        "Camera access unavailable or denied. Use Quick Simulation or Upload Photo/Video."
       );
     }
   };
@@ -237,7 +236,7 @@ export default function LiveClassroomView({
     if (!b64) return;
     setErrorMsg("");
     setRunning(true);
-    setProgressText("Marking attendance from live webcam snapshot...");
+    setProgressText("Recording attendance from live camera snapshot...");
     try {
       const res = await api.runWebcamSession({
         class_id: selectedClassId,
@@ -246,7 +245,7 @@ export default function LiveClassroomView({
         use_pca: usePca,
         threshold,
         min_intervals: 1,
-        title: "Live Webcam Snapshot Attendance",
+        title: "Live Camera Check-In",
       });
       setSessionResult(res);
       setActiveIntervalIdx(0);
@@ -273,7 +272,7 @@ export default function LiveClassroomView({
     }
     setAutoCapturing(false);
     setRunning(true);
-    setProgressText("Extracting CNN features & running PCA cosine matching across 5 webcam intervals...");
+    setProgressText("Verifying faces across 5 captured camera intervals...");
     try {
       const res = await api.runWebcamSession({
         class_id: selectedClassId,
@@ -282,6 +281,7 @@ export default function LiveClassroomView({
         use_pca: usePca,
         threshold,
         min_intervals: minIntervals,
+        title: "Live Camera 5-Interval Check-In",
       });
       setSessionResult(res);
       setActiveIntervalIdx(0);
@@ -298,12 +298,14 @@ export default function LiveClassroomView({
     const snap = grabWebcamBase64();
     if (!snap) return;
     setQuickSnap(snap);
+    setQuickErr("");
     setShowQuickEnroll(true);
   };
 
   const handleQuickEnrollSubmit = async (e) => {
     e.preventDefault();
     if (!quickRoll.trim() || !quickName.trim() || !quickSnap) return;
+    setQuickErr("");
     setQuickSaving(true);
     try {
       await api.enrollWebcam({
@@ -317,10 +319,9 @@ export default function LiveClassroomView({
       setQuickName("");
       setShowQuickEnroll(false);
       onStudentsChanged?.();
-      // Immediately re-scan so user sees themselves recognized right away!
       runOneLiveTick();
     } catch (err) {
-      setErrorMsg(err.message);
+      setQuickErr(err.message);
     } finally {
       setQuickSaving(false);
     }
@@ -329,9 +330,7 @@ export default function LiveClassroomView({
   const handleRunQuickDemo = async () => {
     setErrorMsg("");
     setRunning(true);
-    setProgressText(
-      "Running 5-interval CCTV multi-face detection, CNN extraction & PCA matching..."
-    );
+    setProgressText("Scanning 5 classroom camera intervals and verifying student roster...");
     try {
       const res = await api.runQuickDemo({
         class_id: selectedClassId,
@@ -353,12 +352,12 @@ export default function LiveClassroomView({
 
   const handleUploadSubmit = async () => {
     if (selectedFiles.length === 0) {
-      setErrorMsg("Please choose 1–5 classroom images or a CCTV video file.");
+      setErrorMsg("Please select 1–5 classroom photos or a classroom video file.");
       return;
     }
     setErrorMsg("");
     setRunning(true);
-    setProgressText("Processing uploaded classroom media through deep learning pipeline...");
+    setProgressText("Processing uploaded classroom media and verifying attendance...");
     try {
       const fd = new FormData();
       fd.append("class_id", String(selectedClassId));
@@ -387,16 +386,16 @@ export default function LiveClassroomView({
 
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-      {/* Left: Teacher Console */}
+      {/* Left: Take Attendance Controls */}
       <aside className="space-y-5 lg:col-span-4">
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
           <div className="mb-4 flex items-center justify-between">
             <div>
               <h2 className="text-sm font-bold text-slate-900">
-                Teacher Attendance Console
+                Take Classroom Attendance
               </h2>
               <p className="text-xs text-slate-500">
-                Select class & model, then detect via Webcam or Quick Demo
+                Choose your class and verification settings
               </p>
             </div>
             <span className="rounded-lg bg-indigo-50 p-2 text-indigo-600">
@@ -407,7 +406,7 @@ export default function LiveClassroomView({
           <div className="space-y-4">
             <div>
               <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                Target Classroom
+                Select Class
               </label>
               <select
                 value={selectedClassId}
@@ -424,72 +423,38 @@ export default function LiveClassroomView({
 
             <div>
               <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                Deep Feature Extractor
+                Scan Accuracy Profile
               </label>
               <div className="grid grid-cols-3 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setModelType("resnet50")}
-                  className={`rounded-xl border px-2.5 py-2.5 text-left transition ${
-                    modelType === "resnet50"
-                      ? "border-indigo-600 bg-indigo-50/70 ring-1 ring-indigo-600"
-                      : "border-slate-200 bg-white hover:bg-slate-50"
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="text-xs font-bold text-slate-900">ResNet-50</span>
-                    <span className="rounded bg-emerald-100 px-1 py-0.5 text-[9px] font-bold text-emerald-700">
-                      96.4%
-                    </span>
-                  </div>
-                  <p className="mt-0.5 text-[10px] text-slate-500">2176-D</p>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setModelType("vgg16")}
-                  className={`rounded-xl border px-2.5 py-2.5 text-left transition ${
-                    modelType === "vgg16"
-                      ? "border-indigo-600 bg-indigo-50/70 ring-1 ring-indigo-600"
-                      : "border-slate-200 bg-white hover:bg-slate-50"
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="text-xs font-bold text-slate-900">VGG-16</span>
-                    <span className="rounded bg-amber-100 px-1 py-0.5 text-[9px] font-bold text-amber-700">
-                      92.9%
-                    </span>
-                  </div>
-                  <p className="mt-0.5 text-[10px] text-slate-500">4224-D</p>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setModelType("sface")}
-                  className={`rounded-xl border px-2.5 py-2.5 text-left transition ${
-                    modelType === "sface"
-                      ? "border-indigo-600 bg-indigo-50/70 ring-1 ring-indigo-600"
-                      : "border-slate-200 bg-white hover:bg-slate-50"
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="text-xs font-bold text-slate-900">SFace</span>
-                    <span className="rounded bg-slate-100 px-1 py-0.5 text-[9px] font-bold text-slate-600">
-                      Fast
-                    </span>
-                  </div>
-                  <p className="mt-0.5 text-[10px] text-slate-500">128-D</p>
-                </button>
+                {[
+                  { id: "resnet50", title: "High Accuracy", sub: "Recommended" },
+                  { id: "vgg16", title: "Deep Scan", sub: "Dense match" },
+                  { id: "sface", title: "Fast Scan", sub: "Low latency" },
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setModelType(opt.id)}
+                    className={`rounded-xl border px-2.5 py-2.5 text-left transition ${
+                      modelType === opt.id
+                        ? "border-indigo-600 bg-indigo-50/70 ring-1 ring-indigo-600"
+                        : "border-slate-200 bg-white hover:bg-slate-50"
+                    }`}
+                  >
+                    <p className="text-xs font-bold text-slate-900">{opt.title}</p>
+                    <p className="mt-0.5 text-[10px] text-slate-500">{opt.sub}</p>
+                  </button>
+                ))}
               </div>
             </div>
 
             <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5">
               <div>
                 <p className="text-xs font-semibold text-slate-800">
-                  PCA Feature Reduction
+                  Lighting & Angle Optimization
                 </p>
                 <p className="text-[11px] text-slate-500">
-                  Retain 95% variance · faster cosine match
+                  Improves accuracy in uneven classroom lighting
                 </p>
               </div>
               <button
@@ -510,10 +475,10 @@ export default function LiveClassroomView({
             <div>
               <div className="mb-1 flex items-center justify-between">
                 <label className="text-xs font-semibold text-slate-700">
-                  Cosine Similarity Threshold (τ)
+                  Match Sensitivity
                 </label>
                 <span className="font-mono text-xs font-bold text-indigo-700">
-                  {threshold.toFixed(2)}
+                  {(threshold * 100).toFixed(0)}%
                 </span>
               </div>
               <input
@@ -526,16 +491,16 @@ export default function LiveClassroomView({
                 className="w-full accent-indigo-600"
               />
               <div className="flex justify-between text-[10px] text-slate-400">
-                <span>0.30 (Lenient)</span>
-                <span>0.65 (Optimal)</span>
-                <span>0.85 (Strict)</span>
+                <span>Lenient</span>
+                <span>Balanced (65%)</span>
+                <span>Strict</span>
               </div>
             </div>
 
             <div>
               <div className="mb-1 flex items-center justify-between">
                 <label className="text-xs font-semibold text-slate-700">
-                  Min Intervals Required
+                  Minimum Verified Checks
                 </label>
                 <span className="font-mono text-xs font-bold text-slate-800">
                   {minIntervals} / 5
@@ -561,15 +526,15 @@ export default function LiveClassroomView({
           </div>
         </div>
 
-        {/* Capture Mode Card */}
+        {/* Capture Source Card */}
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
           <label className="mb-2 block text-xs font-semibold uppercase tracking-wider text-slate-500">
-            Input Camera Source
+            Camera / Input Source
           </label>
           <div className="mb-4 grid grid-cols-3 gap-1.5 rounded-xl bg-slate-100 p-1">
             {[
+              { id: "webcam", label: "Live Camera", icon: Video },
               { id: "quick_demo", label: "Quick Demo", icon: Sparkles },
-              { id: "webcam", label: "Live Webcam", icon: Video },
               { id: "upload", label: "Upload", icon: Upload },
             ].map((m) => {
               const Icon = m.icon;
@@ -598,16 +563,8 @@ export default function LiveClassroomView({
           {captureMode === "quick_demo" && (
             <div className="space-y-3">
               <p className="text-xs leading-relaxed text-slate-600">
-                Simulates a 60-minute lecture by running real YuNet face detection,
-                CLAHE enhancement,{" "}
-                <span className="font-semibold text-slate-800">
-                  {modelType === "resnet50"
-                    ? "ResNet-50 + SFace"
-                    : modelType === "vgg16"
-                    ? "VGG-16 + SFace"
-                    : "SFace CNN"}
-                </span>{" "}
-                feature extraction, and PCA cosine matching across 5 CCTV intervals.
+                Runs an automated 5-interval classroom camera check-in on sample
+                classroom footage to verify attendance and filter unrecognized visitors.
               </p>
               <button
                 type="button"
@@ -616,7 +573,7 @@ export default function LiveClassroomView({
                 className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-3 text-sm font-bold text-white shadow-md shadow-indigo-200 transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 <Play className="h-4 w-4 fill-current" />
-                {running ? "Processing CCTV Frames..." : "Mark Attendance (Quick Demo)"}
+                {running ? "Verifying Classroom..." : "Mark Attendance (Quick Demo)"}
               </button>
             </div>
           )}
@@ -630,7 +587,7 @@ export default function LiveClassroomView({
                   className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-bold text-white shadow-md shadow-emerald-100 hover:bg-emerald-700"
                 >
                   <Camera className="h-4 w-4" />
-                  Start Live Webcam Detection
+                  Start Live Camera
                 </button>
               ) : (
                 <div className="space-y-2">
@@ -641,7 +598,7 @@ export default function LiveClassroomView({
                     className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-60"
                   >
                     <CheckCircle2 className="h-4 w-4" />
-                    Mark Now (Live Frame)
+                    Mark Now (Instant Frame)
                   </button>
 
                   <button
@@ -652,7 +609,7 @@ export default function LiveClassroomView({
                   >
                     <Play className="h-4 w-4 fill-current" />
                     {autoCapturing
-                      ? `Capturing Interval ${capturedCount}/5...`
+                      ? `Capturing Check ${capturedCount}/5...`
                       : "Run 5-Interval Auto-Capture"}
                   </button>
 
@@ -698,7 +655,7 @@ export default function LiveClassroomView({
               <label className="flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 p-5 text-center transition hover:border-indigo-400 hover:bg-indigo-50/30">
                 <Upload className="mb-2 h-6 w-6 text-indigo-600" />
                 <span className="text-xs font-semibold text-slate-800">
-                  Upload Classroom Photos (1–5) or MP4 Video
+                  Upload Classroom Photos (1–5) or Video
                 </span>
                 <span className="mt-1 text-[11px] text-slate-500">
                   JPG, PNG, MP4 supported
@@ -723,7 +680,7 @@ export default function LiveClassroomView({
                 className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-3 text-sm font-bold text-white shadow-md shadow-indigo-200 hover:bg-indigo-700 disabled:opacity-60"
               >
                 <Play className="h-4 w-4 fill-current" />
-                {running ? "Analyzing Media..." : "Detect & Mark Attendance"}
+                {running ? "Processing Media..." : "Scan & Mark Attendance"}
               </button>
             </div>
           )}
@@ -744,7 +701,7 @@ export default function LiveClassroomView({
         </div>
       </aside>
 
-      {/* Right: Real-Time Webcam / CCTV Viewport & Multi-Face Inspector */}
+      {/* Right: Live Camera / Classroom Feed Viewport */}
       <section className="space-y-5 lg:col-span-8">
         {captureMode === "webcam" && (
           <div className="overflow-hidden rounded-2xl border border-slate-200 bg-slate-950 shadow-sm">
@@ -761,14 +718,14 @@ export default function LiveClassroomView({
                 />
                 {webcamActive
                   ? liveScanEnabled
-                    ? "LIVE MULTI-FACE DETECTION ACTIVE"
+                    ? "LIVE CLASSROOM CAMERA ACTIVE"
                     : "CAMERA ACTIVE (SCAN PAUSED)"
-                  : "WEBCAM STANDBY"}
+                  : "CAMERA STANDBY"}
               </span>
               {liveDetections && (
                 <span className="font-mono text-emerald-400">
-                  {liveDetections.faces_detected} face(s) · {liveDetections.faces_recognized} recognized ·{" "}
-                  {liveDetections.inference_ms} ms
+                  {liveDetections.faces_detected} detected ·{" "}
+                  {liveDetections.faces_recognized} verified
                 </span>
               )}
             </div>
@@ -789,11 +746,10 @@ export default function LiveClassroomView({
                   />
                 </div>
 
-                {/* Live Detected Faces Strip */}
                 {liveDetections?.detections?.length > 0 && (
                   <div className="flex flex-wrap items-center gap-2 border-t border-slate-800 bg-slate-900 px-4 py-3">
                     <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                      Live Frame:
+                      Detected Now:
                     </span>
                     {liveDetections.detections.map((d) => (
                       <span
@@ -804,7 +760,7 @@ export default function LiveClassroomView({
                             : "bg-rose-500/20 text-rose-300 ring-1 ring-rose-500/40"
                         }`}
                       >
-                        {d.matched ? `${d.name} (${d.roll_no})` : "Unknown Face"} ·{" "}
+                        {d.matched ? `${d.name} (${d.roll_no})` : "Unrecognized"} ·{" "}
                         {(d.similarity * 100).toFixed(0)}%
                       </span>
                     ))}
@@ -818,11 +774,11 @@ export default function LiveClassroomView({
                 </div>
                 <div>
                   <p className="text-sm font-bold text-white">
-                    Live Webcam Multi-Face Detection
+                    Live Camera Attendance Check-In
                   </p>
                   <p className="mt-1 max-w-md text-xs text-slate-400">
-                    Click <strong>Start Live Webcam Detection</strong> to detect multiple faces
-                    in real time, enroll your face in 1 click, or capture a 5-interval attendance session.
+                    Turn on your camera to detect and verify multiple students in real
+                    time, enroll new students directly, or record a 5-interval check-in.
                   </p>
                 </div>
                 <button
@@ -838,7 +794,6 @@ export default function LiveClassroomView({
           </div>
         )}
 
-        {/* Session Output Viewport */}
         {sessionResult ? (
           <>
             <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
@@ -848,9 +803,8 @@ export default function LiveClassroomView({
                     {sessionResult.title}
                   </h3>
                   <p className="text-xs text-slate-500">
-                    PCA Reduced: {sessionResult.pca_analysis?.raw_dim}D →{" "}
-                    {sessionResult.pca_components}D ({sessionResult.pca_variance}% variance) ·
-                    Avg {sessionResult.avg_inference_ms} ms/frame
+                    Session #{sessionResult.id} · {sessionResult.intervals_total} intervals
+                    verified
                   </p>
                 </div>
 
@@ -865,7 +819,7 @@ export default function LiveClassroomView({
                           : "text-slate-600 hover:bg-white"
                       }`}
                     >
-                      Int {fr.interval_idx}
+                      Check {fr.interval_idx}
                     </button>
                   ))}
                 </div>
@@ -876,7 +830,7 @@ export default function LiveClassroomView({
                   <div className="relative overflow-hidden rounded-xl border border-slate-200 bg-slate-950">
                     <img
                       src={activeFrame.annotated_path}
-                      alt={`CCTV Interval ${activeFrame.interval_idx}`}
+                      alt={`Classroom Check ${activeFrame.interval_idx}`}
                       className="max-h-[430px] w-full object-contain"
                     />
                     <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-900/95 px-4 py-2 text-xs text-slate-200">
@@ -885,26 +839,25 @@ export default function LiveClassroomView({
                         <strong className="text-white">
                           {activeFrame.faces_detected}
                         </strong>{" "}
-                        · Recognized:{" "}
+                        · Verified:{" "}
                         <strong className="text-emerald-400">
                           {activeFrame.faces_recognized}
                         </strong>{" "}
-                        · Unregistered:{" "}
+                        · Unrecognized:{" "}
                         <strong className="text-rose-400">
                           {activeFrame.faces_detected - activeFrame.faces_recognized}
                         </strong>
                       </span>
-                      <span className="font-mono text-indigo-300">
-                        {activeFrame.inference_ms} ms total
+                      <span className="text-slate-400">
+                        Check {activeFrame.interval_idx} of {sessionResult.intervals_total}
                       </span>
                     </div>
                   </div>
 
-                  {/* Per-Face Crop & Similarity Breakdown */}
                   <div className="mt-4">
                     <h4 className="mb-2.5 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-500">
                       <Layers className="h-3.5 w-3.5" />
-                      Detected Faces in Interval {activeFrame.interval_idx} (Aligned & Enhanced Crops)
+                      Verified Faces — Check {activeFrame.interval_idx}
                     </h4>
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
                       {activeFrame.detections.map((det) => (
@@ -925,10 +878,10 @@ export default function LiveClassroomView({
                           )}
                           <div className="min-w-0 flex-1">
                             <p className="truncate text-xs font-bold text-slate-900">
-                              {det.name}
+                              {det.matched ? det.name : "Unrecognized"}
                             </p>
                             <p className="font-mono text-[11px] text-slate-500">
-                              {det.matched ? det.roll_no : "Not in DB"}
+                              {det.matched ? det.roll_no : "Not in class roster"}
                             </p>
                             <div className="mt-1 flex items-center gap-1.5">
                               <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-200">
@@ -942,7 +895,7 @@ export default function LiveClassroomView({
                                 />
                               </div>
                               <span className="font-mono text-[11px] font-semibold text-slate-700">
-                                {det.similarity.toFixed(2)}
+                                {(det.similarity * 100).toFixed(0)}%
                               </span>
                             </div>
                           </div>
@@ -954,7 +907,6 @@ export default function LiveClassroomView({
               )}
             </div>
 
-            {/* Instant Attendance Outcome Strip */}
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               <div className="rounded-2xl border border-emerald-200 bg-white p-4 shadow-sm">
                 <div className="mb-3 flex items-center justify-between">
@@ -963,7 +915,7 @@ export default function LiveClassroomView({
                     Marked Present ({presentRecords.length})
                   </span>
                   <span className="text-[11px] text-slate-400">
-                    ≥ {sessionResult.min_intervals}/{sessionResult.intervals_total} intervals
+                    ≥ {sessionResult.min_intervals}/{sessionResult.intervals_total} checks
                   </span>
                 </div>
                 <div className="space-y-2">
@@ -988,7 +940,8 @@ export default function LiveClassroomView({
                         </div>
                       </div>
                       <span className="rounded-md bg-emerald-100 px-2 py-0.5 font-mono text-[11px] font-bold text-emerald-800">
-                        {r.intervals_matched}/{r.total_intervals} · {(r.max_similarity * 100).toFixed(0)}%
+                        {r.intervals_matched}/{r.total_intervals} ·{" "}
+                        {(r.max_similarity * 100).toFixed(0)}%
                       </span>
                     </div>
                   ))}
@@ -1002,7 +955,7 @@ export default function LiveClassroomView({
                     Marked Absent ({absentRecords.length})
                   </span>
                   <span className="text-[11px] text-slate-400">
-                    Below {sessionResult.min_intervals}/{sessionResult.intervals_total} rule
+                    Below {sessionResult.min_intervals}/{sessionResult.intervals_total} checks
                   </span>
                 </div>
                 <div className="space-y-2">
@@ -1038,23 +991,22 @@ export default function LiveClassroomView({
         ) : (
           captureMode !== "webcam" && (
             <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-              <div className="flex flex-wrap items-start justify-between gap-4">
-                <div>
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-700">
-                    <Sparkles className="h-3.5 w-3.5" />
-                    Ready for One-Click Classroom Attendance
-                  </span>
-                  <h3 className="mt-3 text-lg font-bold text-slate-900">
-                    5-Interval Classroom CCTV Feed Preview
-                  </h3>
-                  <p className="mt-1 max-w-2xl text-xs leading-relaxed text-slate-600">
-                    Click <strong className="text-indigo-700">Mark Attendance (Quick Demo)</strong>{" "}
-                    on the left to run simultaneous multi-face detection (YuNet ONNX),
-                    perspective alignment & CLAHE illumination enhancement, deep CNN embedding
-                    extraction (ResNet-50 / SFace), and PCA cosine similarity matching across
-                    all 5 lecture intervals — or switch to <strong>Live Webcam</strong> for real-time camera detection.
-                  </p>
-                </div>
+              <div>
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-700">
+                  <Sparkles className="h-3.5 w-3.5" />
+                  Automated Classroom Check-In
+                </span>
+                <h3 className="mt-3 text-lg font-bold text-slate-900">
+                  5-Interval Classroom Camera Preview
+                </h3>
+                <p className="mt-1 max-w-2xl text-xs leading-relaxed text-slate-600">
+                  Click{" "}
+                  <strong className="text-indigo-700">
+                    Mark Attendance (Quick Demo)
+                  </strong>{" "}
+                  to verify attendance across 5 classroom camera captures, or switch to{" "}
+                  <strong>Live Camera</strong> to scan students directly from your webcam.
+                </p>
               </div>
 
               {demoPreviewFrames.length > 0 && (
@@ -1066,11 +1018,11 @@ export default function LiveClassroomView({
                     >
                       <img
                         src={f.url}
-                        alt={`Demo Interval ${f.interval}`}
+                        alt={`Camera Check ${f.interval}`}
                         className="aspect-video w-full object-cover"
                       />
                       <div className="px-2.5 py-1.5 text-center text-[11px] font-semibold text-slate-300">
-                        CCTV Interval {f.interval}/5
+                        Interval {f.interval}/5
                       </div>
                     </div>
                   ))}
@@ -1081,13 +1033,13 @@ export default function LiveClassroomView({
         )}
       </section>
 
-      {/* Quick Enroll Modal from Live Webcam */}
+      {/* Quick Enroll Modal */}
       {showQuickEnroll && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-sm">
           <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
             <div className="mb-4 flex items-center justify-between">
               <h3 className="text-base font-bold text-slate-900">
-                Quick Enroll from Live Webcam
+                Enroll Student from Live Camera
               </h3>
               <button
                 onClick={() => setShowQuickEnroll(false)}
@@ -1100,7 +1052,7 @@ export default function LiveClassroomView({
               {quickSnap && (
                 <img
                   src={quickSnap}
-                  alt="Webcam snapshot"
+                  alt="Camera snapshot"
                   className="aspect-video w-full rounded-xl border border-slate-200 object-cover"
                 />
               )}
@@ -1113,7 +1065,7 @@ export default function LiveClassroomView({
                     required
                     value={quickRoll}
                     onChange={(e) => setQuickRoll(e.target.value)}
-                    placeholder="e.g. 23481A54B9"
+                    placeholder="e.g. 24CS107"
                     className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
                   />
                 </div>
@@ -1130,6 +1082,11 @@ export default function LiveClassroomView({
                   />
                 </div>
               </div>
+              {quickErr && (
+                <p className="rounded-lg bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
+                  {quickErr}
+                </p>
+              )}
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
@@ -1143,7 +1100,7 @@ export default function LiveClassroomView({
                   disabled={quickSaving}
                   className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-60"
                 >
-                  {quickSaving ? "Enrolling..." : "Enroll & Recognize Now"}
+                  {quickSaving ? "Enrolling..." : "Enroll & Recognize"}
                 </button>
               </div>
             </form>

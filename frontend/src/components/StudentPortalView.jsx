@@ -49,7 +49,6 @@ export default function StudentPortalView({ classes, initialStudentId }) {
 
   return (
     <div className="space-y-6">
-      {/* Student Profile Selector */}
       <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
         <div className="flex items-center gap-3">
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
@@ -57,16 +56,15 @@ export default function StudentPortalView({ classes, initialStudentId }) {
           </div>
           <div>
             <h2 className="text-sm font-bold text-slate-900">
-              Student Attendance Self-Service Portal
+              My Attendance Dashboard
             </h2>
             <p className="text-xs text-slate-500">
-              Switch student identity to inspect personal multi-face verification logs
+              Track your class attendance rate, eligibility status, and session records
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <label className="text-xs font-semibold text-slate-600">Signed in as:</label>
+        {!initialStudentId && students.length > 0 && (
           <select
             value={selectedStudentId || ""}
             onChange={(e) => setSelectedStudentId(Number(e.target.value))}
@@ -81,12 +79,11 @@ export default function StudentPortalView({ classes, initialStudentId }) {
               );
             })}
           </select>
-        </div>
+        )}
       </div>
 
       {report && (
         <>
-          {/* Student Identity & Summary Card */}
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
             <div className="flex items-center gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:col-span-5">
               <img
@@ -154,14 +151,13 @@ export default function StudentPortalView({ classes, initialStudentId }) {
             </div>
           </div>
 
-          {/* Session History Table */}
           <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
             <div className="border-b border-slate-200 px-5 py-4">
               <h3 className="text-sm font-bold text-slate-900">
-                Session-by-Session Verification History
+                Session Attendance History
               </h3>
               <p className="text-xs text-slate-500">
-                Shows your face recognition confidence and interval presence across every lecture
+                Verified presence across each recorded lecture
               </p>
             </div>
 
@@ -177,9 +173,8 @@ export default function StudentPortalView({ classes, initialStudentId }) {
                   <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                     <tr>
                       <th className="px-5 py-3">Session</th>
-                      <th className="px-4 py-3">Source</th>
-                      <th className="px-4 py-3">Intervals Verified</th>
-                      <th className="px-4 py-3">Match Confidence</th>
+                      <th className="px-4 py-3">Class</th>
+                      <th className="px-4 py-3">Checks Verified</th>
                       <th className="px-5 py-3 text-right">Status</th>
                     </tr>
                   </thead>
@@ -189,8 +184,8 @@ export default function StudentPortalView({ classes, initialStudentId }) {
                         <td className="px-5 py-3 font-semibold text-slate-900">
                           {h.session_title}
                         </td>
-                        <td className="px-4 py-3 capitalize text-slate-600">
-                          {h.source_mode.replace("_", " ")}
+                        <td className="px-4 py-3 font-mono text-slate-600">
+                          {h.class_code}
                         </td>
                         <td className="px-4 py-3">
                           <div className="flex items-center gap-1">
@@ -210,9 +205,6 @@ export default function StudentPortalView({ classes, initialStudentId }) {
                               {h.intervals_matched}/{h.total_intervals}
                             </span>
                           </div>
-                        </td>
-                        <td className="px-4 py-3 font-mono font-semibold text-slate-700">
-                          {(h.max_similarity * 100).toFixed(1)}%
                         </td>
                         <td className="px-5 py-3 text-right">
                           <span
