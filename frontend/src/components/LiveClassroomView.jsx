@@ -3,9 +3,11 @@ import {
   AlertCircle,
   Camera,
   CheckCircle2,
+  Clock,
   Layers,
   Pause,
   Play,
+  Save,
   Sliders,
   Sparkles,
   Upload,
@@ -52,6 +54,13 @@ export default function LiveClassroomView({
   const [autoCapturing, setAutoCapturing] = useState(false);
   const [capturedCount, setCapturedCount] = useState(0);
 
+  // Auto-generated editable report after stopping camera
+  const liveFramesRef = useRef([]);
+  const liveMatchedRef = useRef({});
+  const [draftReport, setDraftReport] = useState(null);
+  const [savingDraft, setSavingDraft] = useState(false);
+  const [saveSuccessMsg, setSaveSuccessMsg] = useState("");
+
   // Quick inline enroll from live webcam
   const [showQuickEnroll, setShowQuickEnroll] = useState(false);
   const [quickSnap, setQuickSnap] = useState("");
@@ -84,7 +93,8 @@ export default function LiveClassroomView({
     setLiveScanEnabled(false);
   };
 
-  const stopWebcam = () => {
+  const stopWebcam = async (generateReport = false) => {
+    const finalSnap = generateReport ? grabWebcamBase64() : null;
     stopScanLoop();
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => t.stop());
@@ -92,6 +102,41 @@ export default function LiveClassroomView({
     }
     setWebcamActive(false);
     setLiveDetections(null);
+
+    if (generateReport) {
+      const frames = [...liveFramesRef.current];
+      if (frames.length === 0 && finalSnap) frames.push(finalSnap);
+      const matchedMap = { ...liveMatchedRef.current };
+      const nowStr = new Date().toLocaleString([], {
+        dateStyle: "medium",
+        timeStyle: "short",
+      });
+      try {
+        const roster = await api.getStudents(paramsRef.current.selectedClassId);
+        const records = roster.map((st) => {
+          const hit = matchedMap[st.id];
+          return {
+            student_id: st.id,
+            roll_no: st.roll_no,
+            student_name: st.name,
+            photo_path: st.photo_path,
+            status: hit && hit.hits > 0 ? "Present" : "Absent",
+            similarity: hit ? hit.maxSim : 0,
+            manual_override: false,
+          };
+        });
+        setDraftReport({
+          class_id: paramsRef.current.selectedClassId,
+          title: `Live Camera Session · ${nowStr}`,
+          sessionTime: nowStr,
+          frames,
+          records,
+        });
+        setSaveSuccessMsg("");
+      } catch (err) {
+        setErrorMsg(err.message);
+      }
+    }
   };
 
   const grabWebcamBase64 = () => {
@@ -182,6 +227,18 @@ export default function LiveClassroomView({
       });
       setLiveDetections(res);
       drawOverlayBoxes(res.detections);
+      if (liveFramesRef.current.length < 5) {
+        liveFramesRef.current.push(b64);
+      }
+      (res.detections || []).forEach((d) => {
+        if (d.matched && d.student_id) {
+          const prev = liveMatchedRef.current[d.student_id] || { hits: 0, maxSim: 0 };
+          liveMatchedRef.current[d.student_id] = {
+            hits: prev.hits + 1,
+            maxSim: Math.max(prev.maxSim, d.similarity || 0),
+          };
+        }
+      });
     } catch (err) {
       console.error("Live scan error:", err);
     } finally {
@@ -198,6 +255,10 @@ export default function LiveClassroomView({
 
   const startWebcam = async () => {
     setErrorMsg("");
+    setDraftReport(null);
+    setSaveSuccessMsg("");
+    liveFramesRef.current = [];
+    liveMatchedRef.current = {};
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: "user" },
@@ -375,6 +436,60 @@ export default function LiveClassroomView({
     } finally {
       setRunning(false);
       setProgressText("");
+    }
+  };
+
+  const handleToggleDraftStatus = (studentId) => {
+    setDraftReport((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        records: prev.records.map((r) =>
+          r.student_id === studentId
+            ? {
+                ...r,
+                status: r.status === "Present" ? "Absent" : "Present",
+                manual_override: true,
+              }
+            : r
+        ),
+      };
+    });
+  };
+
+  const handleSaveDraftReport = async () => {
+    if (!draftReport) return;
+    setErrorMsg("");
+    setSavingDraft(true);
+    try {
+      const customStatuses = {};
+      draftReport.records.forEach((r) => {
+        customStatuses[String(r.student_id)] = {
+          status: r.status,
+          manual_override: r.manual_override,
+        };
+      });
+      const saved = await api.saveCustomReport({
+        class_id: draftReport.class_id,
+        title: draftReport.title.trim() || `Live Camera Session · ${draftReport.sessionTime}`,
+        frames_base64: draftReport.frames,
+        model_type: modelType,
+        use_pca: usePca,
+        threshold,
+        min_intervals: 1,
+        custom_statuses: customStatuses,
+      });
+      setSessionResult(saved);
+      setActiveIntervalIdx(0);
+      setDraftReport(null);
+      setSaveSuccessMsg(
+        `Report "${saved.title}" saved to Attendance Reports!`
+      );
+      onSessionComplete?.(saved.id);
+    } catch (err) {
+      setErrorMsg(err.message);
+    } finally {
+      setSavingDraft(false);
     }
   };
 
@@ -640,10 +755,10 @@ export default function LiveClassroomView({
 
                   <button
                     type="button"
-                    onClick={stopWebcam}
-                    className="w-full rounded-xl border border-rose-200 py-2 text-xs font-semibold text-rose-600 hover:bg-rose-50"
+                    onClick={() => stopWebcam(true)}
+                    className="w-full rounded-xl border border-rose-200 bg-rose-50 py-2 text-xs font-bold text-rose-700 hover:bg-rose-100"
                   >
-                    Stop Camera
+                    Stop Camera & Generate Report
                   </button>
                 </div>
               )}
@@ -791,6 +906,135 @@ export default function LiveClassroomView({
                 </button>
               </div>
             )}
+          </div>
+        )}
+
+        {saveSuccessMsg && (
+          <div className="flex items-center justify-between rounded-2xl border border-emerald-200 bg-emerald-50 px-5 py-3.5 text-xs font-semibold text-emerald-800">
+            <span className="flex items-center gap-2">
+              <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+              {saveSuccessMsg}
+            </span>
+          </div>
+        )}
+
+        {/* Auto-Generated Editable Report after Stopping Camera */}
+        {draftReport && (
+          <div className="overflow-hidden rounded-2xl border border-indigo-200 bg-white shadow-md">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-indigo-100 bg-indigo-50/60 px-5 py-4">
+              <div>
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-100 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-indigo-700">
+                  Auto-Generated Report · Editable
+                </span>
+                <h3 className="mt-1 text-sm font-bold text-slate-900">
+                  Review & Edit Attendance Before Saving
+                </h3>
+                <p className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500">
+                  <Clock className="h-3.5 w-3.5 text-indigo-600" />
+                  Session Time: {draftReport.sessionTime}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setDraftReport(null)}
+                  className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                >
+                  Discard
+                </button>
+                <button
+                  type="button"
+                  disabled={savingDraft}
+                  onClick={handleSaveDraftReport}
+                  className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-60"
+                >
+                  <Save className="h-4 w-4" />
+                  {savingDraft ? "Saving Report..." : "Save Report"}
+                </button>
+              </div>
+            </div>
+
+            <div className="border-b border-slate-100 px-5 py-3">
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                Session Title
+              </label>
+              <input
+                type="text"
+                value={draftReport.title}
+                onChange={(e) =>
+                  setDraftReport((prev) => ({ ...prev, title: e.target.value }))
+                }
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
+              />
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  <tr>
+                    <th className="px-5 py-3">Student</th>
+                    <th className="px-4 py-3">Roll No</th>
+                    <th className="px-4 py-3">Camera Match</th>
+                    <th className="px-4 py-3">Status</th>
+                    <th className="px-5 py-3 text-right">Edit Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {draftReport.records.map((rec) => {
+                    const isPresent = rec.status === "Present";
+                    return (
+                      <tr key={rec.student_id} className="hover:bg-slate-50/70">
+                        <td className="px-5 py-2.5">
+                          <div className="flex items-center gap-2.5">
+                            <img
+                              src={rec.photo_path}
+                              alt={rec.student_name}
+                              className="h-8 w-8 rounded-lg border border-slate-200 object-cover"
+                            />
+                            <span className="font-semibold text-slate-900">
+                              {rec.student_name}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="px-4 py-2.5 font-mono font-semibold text-slate-700">
+                          {rec.roll_no}
+                        </td>
+                        <td className="px-4 py-2.5 font-mono text-slate-600">
+                          {rec.similarity > 0
+                            ? `${(rec.similarity * 100).toFixed(0)}%`
+                            : "Not detected"}
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <span
+                            className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                              isPresent
+                                ? "bg-emerald-100 text-emerald-700"
+                                : "bg-rose-100 text-rose-700"
+                            }`}
+                          >
+                            {rec.status}
+                          </span>
+                          {rec.manual_override && (
+                            <span className="ml-1.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                              Edited
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-5 py-2.5 text-right">
+                          <button
+                            type="button"
+                            onClick={() => handleToggleDraftStatus(rec.student_id)}
+                            className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                          >
+                            Mark {isPresent ? "Absent" : "Present"}
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
 

@@ -35,6 +35,11 @@ export default function App() {
   const [selectedClassId, setSelectedClassId] = useState(1);
   const [activeSessionId, setActiveSessionId] = useState(null);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [rolePermissions, setRolePermissions] = useState({});
+
+  const loadRolePermissions = () => {
+    api.getRolePermissions().then(setRolePermissions).catch(console.error);
+  };
 
   const loadClasses = () => {
     api
@@ -51,9 +56,10 @@ export default function App() {
   useEffect(() => {
     api.health().then(setHealth).catch(console.error);
     loadClasses();
+    loadRolePermissions();
   }, []);
 
-  const handleLoginSuccess = (loggedUser) => {
+  const handleLoginSuccess = (loggedUser, perms) => {
     setUser(loggedUser);
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(loggedUser));
@@ -61,7 +67,14 @@ export default function App() {
       // ignore storage errors
     }
     if (loggedUser.class_id) setSelectedClassId(loggedUser.class_id);
-    setActiveTab(defaultTabForRole(loggedUser.role));
+    const allowed = perms?.allowed_tabs;
+    const def = defaultTabForRole(loggedUser.role);
+    setActiveTab(
+      Array.isArray(allowed) && allowed.length > 0 && !allowed.includes(def)
+        ? allowed[0]
+        : def
+    );
+    loadRolePermissions();
   };
 
   const handleLogout = () => {
@@ -109,6 +122,7 @@ export default function App() {
         user={user}
         onLogout={handleLogout}
         health={health}
+        rolePermissions={rolePermissions}
       />
 
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6">
@@ -125,7 +139,11 @@ export default function App() {
         )}
 
         {activeTab === "users" && role === "admin" && (
-          <UserManagementView classes={classes} currentUser={user} />
+          <UserManagementView
+            classes={classes}
+            currentUser={user}
+            onPermissionsChanged={loadRolePermissions}
+          />
         )}
 
         {activeTab === "class_reports" && (role === "admin" || role === "hod") && (

@@ -106,10 +106,52 @@ def init_db() -> None:
                 full_name TEXT NOT NULL,
                 role TEXT NOT NULL,
                 class_id INTEGER,
+                last_login_at TEXT DEFAULT '',
                 created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS role_permissions (
+                role TEXT PRIMARY KEY,
+                is_enabled INTEGER NOT NULL DEFAULT 1,
+                allowed_tabs_json TEXT NOT NULL DEFAULT '[]',
+                can_change_password INTEGER NOT NULL DEFAULT 1,
+                updated_at TEXT NOT NULL
             );
             """
         )
+
+        # Safe migrations for existing databases
+        migrations = [
+            "ALTER TABLE sessions ADD COLUMN is_submitted INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE sessions ADD COLUMN submitted_at TEXT DEFAULT ''",
+            "ALTER TABLE sessions ADD COLUMN submitted_by TEXT DEFAULT ''",
+            "ALTER TABLE students ADD COLUMN password_hash TEXT DEFAULT ''",
+            "ALTER TABLE students ADD COLUMN initial_password TEXT DEFAULT 'student123'",
+            "ALTER TABLE students ADD COLUMN last_login_at TEXT DEFAULT ''",
+            "ALTER TABLE users ADD COLUMN last_login_at TEXT DEFAULT ''",
+        ]
+        for sql in migrations:
+            try:
+                conn.execute(sql)
+            except sqlite3.OperationalError:
+                pass
+
+        existing_rp = conn.execute("SELECT COUNT(*) FROM role_permissions").fetchone()[0]
+        if existing_rp == 0:
+            now_rp = utc_now()
+            default_rps = [
+                ("admin", 1, json.dumps(["dashboard", "users", "students", "class_reports", "register", "analytics"]), 0, now_rp),
+                ("hod", 1, json.dumps(["class_reports", "register"]), 1, now_rp),
+                ("teacher", 1, json.dumps(["dashboard", "live", "register", "students"]), 1, now_rp),
+                ("student", 1, json.dumps(["student_portal"]), 1, now_rp),
+            ]
+            conn.executemany(
+                """
+                INSERT INTO role_permissions (role, is_enabled, allowed_tabs_json, can_change_password, updated_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                default_rps,
+            )
 
         existing_users = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
         if existing_users == 0:
@@ -234,6 +276,7 @@ def upsert_student(
     resnet_embeddings: List[List[float]],
     vgg_embeddings: List[List[float]],
     is_demo: int = 0,
+    initial_password: Optional[str] = None,
 ) -> int:
     now = utc_now()
     with get_conn() as conn:
@@ -261,13 +304,16 @@ def upsert_student(
                 ),
             )
             return int(existing["id"])
+        pw_plain = (initial_password or "student123").strip() or "student123"
+        pw_hash = _hash_pw(pw_plain)
         cur = conn.execute(
             """
             INSERT INTO students (
                 class_id, roll_no, name, email, photo_path, augmented_paths_json,
-                resnet_embeddings_json, vgg_embeddings_json, is_demo, created_at
+                resnet_embeddings_json, vgg_embeddings_json, is_demo,
+                password_hash, initial_password, created_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 class_id,
@@ -279,10 +325,100 @@ def upsert_student(
                 json.dumps(resnet_embeddings),
                 json.dumps(vgg_embeddings),
                 is_demo,
+                pw_hash,
+                pw_plain,
                 now,
             ),
         )
         return int(cur.lastrowid)
+
+
+def update_student_with_image(
+    student_id: int,
+    class_id: int,
+    roll_no: str,
+    name: str,
+    email: str,
+    photo_path: str,
+    augmented_paths: List[str],
+    resnet_embeddings: List[List[float]],
+    vgg_embeddings: List[List[float]],
+) -> Optional[Dict[str, Any]]:
+    with get_conn() as conn:
+        conn.execute(
+            """
+            UPDATE students
+            SET class_id = ?, roll_no = ?, name = ?, email = ?, photo_path = ?,
+                augmented_paths_json = ?, resnet_embeddings_json = ?, vgg_embeddings_json = ?
+            WHERE id = ?
+            """,
+            (
+                class_id,
+                roll_no.strip(),
+                name.strip(),
+                email.strip(),
+                photo_path,
+                json.dumps(augmented_paths),
+                json.dumps(resnet_embeddings),
+                json.dumps(vgg_embeddings),
+                student_id,
+            ),
+        )
+        row = conn.execute("SELECT * FROM students WHERE id = ?", (student_id,)).fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        d["augmented_paths"] = json.loads(d.pop("augmented_paths_json") or "[]")
+        d["resnet_embeddings"] = json.loads(d.pop("resnet_embeddings_json") or "[]")
+        d["vgg_embeddings"] = json.loads(d.pop("vgg_embeddings_json") or "[]")
+        return d
+
+
+def enroll_existing_students_to_class(
+    target_class_id: int, student_ids: List[int]
+) -> int:
+    """Copies existing student records into target_class_id if not already enrolled."""
+    if not student_ids:
+        return 0
+    now = utc_now()
+    added = 0
+    with get_conn() as conn:
+        for sid in student_ids:
+            src = conn.execute("SELECT * FROM students WHERE id = ?", (sid,)).fetchone()
+            if not src:
+                continue
+            exists = conn.execute(
+                "SELECT id FROM students WHERE class_id = ? AND roll_no = ?",
+                (target_class_id, src["roll_no"]),
+            ).fetchone()
+            if exists:
+                continue
+            conn.execute(
+                """
+                INSERT INTO students (
+                    class_id, roll_no, name, email, photo_path, augmented_paths_json,
+                    resnet_embeddings_json, vgg_embeddings_json, is_demo,
+                    password_hash, initial_password, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    target_class_id,
+                    src["roll_no"],
+                    src["name"],
+                    src["email"],
+                    src["photo_path"],
+                    src["augmented_paths_json"],
+                    src["resnet_embeddings_json"],
+                    src["vgg_embeddings_json"],
+                    src["is_demo"],
+                    src["password_hash"] or _hash_pw("student123"),
+                    src["initial_password"] or "student123",
+                    now,
+                ),
+            )
+            added += 1
+    return added
 
 
 def delete_student(student_id: int) -> bool:
@@ -476,6 +612,21 @@ def get_session_detail(session_id: int) -> Optional[Dict[str, Any]]:
 def toggle_attendance_override(record_id: int, status: str) -> Optional[Dict[str, Any]]:
     now = utc_now()
     with get_conn() as conn:
+        sess = conn.execute(
+            """
+            SELECT s.is_submitted
+            FROM attendance_records ar
+            JOIN sessions s ON s.id = ar.session_id
+            WHERE ar.id = ?
+            """,
+            (record_id,),
+        ).fetchone()
+        if not sess:
+            return None
+        if sess["is_submitted"] == 1:
+            raise PermissionError(
+                "This attendance report has been submitted and locked. No further changes are allowed."
+            )
         conn.execute(
             """
             UPDATE attendance_records
@@ -488,6 +639,22 @@ def toggle_attendance_override(record_id: int, status: str) -> Optional[Dict[str
             "SELECT * FROM attendance_records WHERE id = ?", (record_id,)
         ).fetchone()
         return dict(row) if row else None
+
+
+def submit_session(session_id: int, submitted_by: str) -> Optional[Dict[str, Any]]:
+    now = utc_now()
+    with get_conn() as conn:
+        cur = conn.execute(
+            """
+            UPDATE sessions
+            SET is_submitted = 1, submitted_at = ?, submitted_by = ?
+            WHERE id = ?
+            """,
+            (now, submitted_by, session_id),
+        )
+        if cur.rowcount == 0:
+            return None
+    return get_session_detail(session_id)
 
 
 def create_class(
@@ -565,6 +732,15 @@ def update_student_meta(
 
 def delete_session(session_id: int) -> bool:
     with get_conn() as conn:
+        row = conn.execute(
+            "SELECT is_submitted FROM sessions WHERE id = ?", (session_id,)
+        ).fetchone()
+        if not row:
+            return False
+        if row["is_submitted"] == 1:
+            raise PermissionError(
+                "Submitted attendance reports are locked and cannot be deleted."
+            )
         cur = conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
         return cur.rowcount > 0
 
@@ -765,39 +941,81 @@ def get_student_attendance_history(student_id: int) -> Optional[Dict[str, Any]]:
         }
 
 
-def authenticate_user(identifier: str, password: str) -> Optional[Dict[str, Any]]:
+def authenticate_user(
+    identifier: str, password: str, expected_role: Optional[str] = None
+) -> Dict[str, Any]:
+    """
+    Authenticates a user or student, enforces role-based login selection,
+    checks role_permissions.is_enabled, and updates last_login_at.
+    Raises ValueError or PermissionError with descriptive message on failure.
+    """
     ident = identifier.strip().lower()
-    pw_hash = hashlib.sha256(f"smartattend:{password}".encode()).hexdigest()
+    pw_hash = _hash_pw(password)
+    now = utc_now()
+
     with get_conn() as conn:
+        # Check staff users table first
         u = conn.execute(
             "SELECT id, username, password_hash, full_name, role, class_id FROM users WHERE LOWER(username) = ?",
             (ident,),
         ).fetchone()
         if u and u["password_hash"] == pw_hash:
+            actual_role = u["role"]
+            if expected_role and actual_role != expected_role:
+                raise PermissionError(
+                    f"Access denied: This account belongs to '{actual_role}', not '{expected_role}'."
+                )
+            rp = conn.execute(
+                "SELECT is_enabled FROM role_permissions WHERE role = ?",
+                (actual_role,),
+            ).fetchone()
+            if rp and rp["is_enabled"] == 0:
+                raise PermissionError(
+                    f"Login for '{actual_role}' role is currently disabled by System Administrator."
+                )
+            conn.execute("UPDATE users SET last_login_at = ? WHERE id = ?", (now, u["id"]))
             return {
                 "id": u["id"],
                 "username": u["username"],
                 "full_name": u["full_name"],
-                "role": u["role"],
+                "role": actual_role,
                 "class_id": u["class_id"],
                 "student_id": None,
             }
 
-        # Allow any enrolled student to log in with Roll No or Email + 'student123'
+        # Check enrolled students
         st = conn.execute(
-            "SELECT id, roll_no, name, email, class_id FROM students WHERE LOWER(roll_no) = ? OR LOWER(email) = ?",
+            "SELECT id, roll_no, name, email, class_id, password_hash FROM students WHERE LOWER(roll_no) = ? OR LOWER(email) = ?",
             (ident, ident),
         ).fetchone()
-        if st and password == "student123":
-            return {
-                "id": 1000 + int(st["id"]),
-                "username": st["roll_no"],
-                "full_name": st["name"],
-                "role": "student",
-                "class_id": st["class_id"],
-                "student_id": st["id"],
-            }
-    return None
+        if st:
+            stored_hash = st["password_hash"] or _hash_pw("student123")
+            if stored_hash == pw_hash:
+                if expected_role and expected_role != "student":
+                    raise PermissionError(
+                        f"Access denied: This account belongs to 'student', not '{expected_role}'."
+                    )
+                rp = conn.execute(
+                    "SELECT is_enabled FROM role_permissions WHERE role = 'student'"
+                ).fetchone()
+                if rp and rp["is_enabled"] == 0:
+                    raise PermissionError(
+                        "Login for 'student' role is currently disabled by System Administrator."
+                    )
+                conn.execute(
+                    "UPDATE students SET last_login_at = ? WHERE id = ?",
+                    (now, st["id"]),
+                )
+                return {
+                    "id": 1000 + int(st["id"]),
+                    "username": st["roll_no"],
+                    "full_name": st["name"],
+                    "role": "student",
+                    "class_id": st["class_id"],
+                    "student_id": st["id"],
+                }
+
+    raise ValueError("Invalid credentials. Check your email/roll number and password.")
 
 
 def get_class_reports(class_id: Optional[int] = None) -> List[Dict[str, Any]]:
@@ -900,7 +1118,8 @@ def list_users() -> List[Dict[str, Any]]:
     with get_conn() as conn:
         rows = conn.execute(
             """
-            SELECT u.id, u.username, u.full_name, u.role, u.class_id, u.created_at,
+            SELECT u.id, u.username, u.full_name, u.role, u.class_id,
+                   u.last_login_at, u.created_at,
                    c.code AS class_code, c.name AS class_name
             FROM users u
             LEFT JOIN classes c ON c.id = u.class_id
@@ -908,6 +1127,131 @@ def list_users() -> List[Dict[str, Any]]:
             """
         ).fetchall()
         return [dict(r) for r in rows]
+
+
+def list_student_accounts() -> List[Dict[str, Any]]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT st.id, st.roll_no, st.name, st.email, st.class_id,
+                   st.initial_password, st.last_login_at, st.created_at,
+                   c.code AS class_code, c.name AS class_name
+            FROM students st
+            JOIN classes c ON c.id = st.class_id
+            ORDER BY c.id ASC, st.roll_no ASC
+            """
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def reset_student_password(student_id: int, new_password: str) -> bool:
+    pw = new_password.strip()
+    if not pw:
+        raise ValueError("New password cannot be empty.")
+    with get_conn() as conn:
+        cur = conn.execute(
+            "UPDATE students SET password_hash = ?, initial_password = ? WHERE id = ?",
+            (_hash_pw(pw), pw, student_id),
+        )
+        return cur.rowcount > 0
+
+
+def change_user_password(
+    username: str,
+    role: str,
+    current_password: str,
+    new_password: str,
+    student_id: Optional[int] = None,
+) -> None:
+    if role not in ("hod", "teacher", "student"):
+        raise PermissionError(
+            "Self-service password change is enabled only for HOD, Teacher, and Student accounts."
+        )
+    if not new_password.strip() or len(new_password.strip()) < 4:
+        raise ValueError("New password must be at least 4 characters.")
+
+    with get_conn() as conn:
+        rp = conn.execute(
+            "SELECT can_change_password FROM role_permissions WHERE role = ?",
+            (role,),
+        ).fetchone()
+        if rp and rp["can_change_password"] == 0:
+            raise PermissionError(
+                f"Password change is currently disabled for '{role}' by System Administrator."
+            )
+
+        curr_hash = _hash_pw(current_password)
+        new_hash = _hash_pw(new_password.strip())
+
+        if role == "student":
+            st = conn.execute(
+                "SELECT id, password_hash FROM students WHERE id = ? OR LOWER(roll_no) = ?",
+                (student_id or -1, username.strip().lower()),
+            ).fetchone()
+            if not st:
+                raise ValueError("Student account not found.")
+            stored = st["password_hash"] or _hash_pw("student123")
+            if stored != curr_hash:
+                raise ValueError("Current password is incorrect.")
+            conn.execute(
+                "UPDATE students SET password_hash = ?, initial_password = ? WHERE id = ?",
+                (new_hash, new_password.strip(), st["id"]),
+            )
+        else:
+            u = conn.execute(
+                "SELECT id, password_hash FROM users WHERE LOWER(username) = ? AND role = ?",
+                (username.strip().lower(), role),
+            ).fetchone()
+            if not u:
+                raise ValueError("User account not found.")
+            if u["password_hash"] != curr_hash:
+                raise ValueError("Current password is incorrect.")
+            conn.execute(
+                "UPDATE users SET password_hash = ? WHERE id = ?",
+                (new_hash, u["id"]),
+            )
+
+
+def get_role_permissions() -> Dict[str, Dict[str, Any]]:
+    with get_conn() as conn:
+        rows = conn.execute("SELECT * FROM role_permissions").fetchall()
+        res: Dict[str, Dict[str, Any]] = {}
+        for r in rows:
+            res[r["role"]] = {
+                "role": r["role"],
+                "is_enabled": bool(r["is_enabled"]),
+                "allowed_tabs": json.loads(r["allowed_tabs_json"] or "[]"),
+                "can_change_password": bool(r["can_change_password"]),
+                "updated_at": r["updated_at"],
+            }
+        return res
+
+
+def update_role_permission(
+    role: str,
+    is_enabled: bool,
+    allowed_tabs: List[str],
+    can_change_password: bool,
+) -> Dict[str, Any]:
+    now = utc_now()
+    if role == "admin":
+        is_enabled = True
+        if "users" not in allowed_tabs:
+            allowed_tabs = list(allowed_tabs) + ["users"]
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO role_permissions (role, is_enabled, allowed_tabs_json, can_change_password, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(role) DO UPDATE SET
+                is_enabled = excluded.is_enabled,
+                allowed_tabs_json = excluded.allowed_tabs_json,
+                can_change_password = excluded.can_change_password,
+                updated_at = excluded.updated_at
+            """,
+            (role, 1 if is_enabled else 0, json.dumps(allowed_tabs), 1 if can_change_password else 0, now),
+        )
+    return get_role_permissions()[role]
 
 
 def create_user(

@@ -42,8 +42,10 @@ export default function StudentDatabaseView({
   const [rollNo, setRollNo] = useState("");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
+  const [initialPassword, setInitialPassword] = useState("student123");
   const [enrollMode, setEnrollMode] = useState("upload");
   const [file, setFile] = useState(null);
+  const [filePreview, setFilePreview] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [errMsg, setErrMsg] = useState("");
 
@@ -57,6 +59,9 @@ export default function StudentDatabaseView({
   const [clsRoom, setClsRoom] = useState("LH-205");
   const [clsSchedule, setClsSchedule] = useState("Mon-Fri · 10:00 AM - 11:00 AM");
   const [clsErr, setClsErr] = useState("");
+  const [allDbStudents, setAllDbStudents] = useState([]);
+  const [selectedExistingIds, setSelectedExistingIds] = useState([]);
+  const [existingSearch, setExistingSearch] = useState("");
 
   const videoRef = useRef(null);
   const streamRef = useRef(null);
@@ -119,8 +124,10 @@ export default function StudentDatabaseView({
     setRollNo("");
     setName("");
     setEmail("");
+    setInitialPassword("student123");
     setEnrollMode("upload");
     setFile(null);
+    setFilePreview("");
     setSnapshotB64("");
     setErrMsg("");
     setShowStudentModal(true);
@@ -134,6 +141,7 @@ export default function StudentDatabaseView({
     setEmail(st.email || "");
     setEnrollMode("upload");
     setFile(null);
+    setFilePreview("");
     setSnapshotB64("");
     setErrMsg("");
     setShowStudentModal(true);
@@ -141,10 +149,12 @@ export default function StudentDatabaseView({
 
   const closeStudentModal = () => {
     stopCamera();
+    if (filePreview) URL.revokeObjectURL(filePreview);
     setShowStudentModal(false);
     setEditingStudent(null);
     setErrMsg("");
     setFile(null);
+    setFilePreview("");
     setSnapshotB64("");
   };
 
@@ -190,6 +200,7 @@ export default function StudentDatabaseView({
         fd.append("roll_no", rollNo.trim());
         fd.append("name", name.trim());
         fd.append("email", email.trim());
+        fd.append("initial_password", initialPassword.trim() || "student123");
         fd.append("file", file);
         await api.enrollUpload(fd);
       } else {
@@ -203,6 +214,7 @@ export default function StudentDatabaseView({
           roll_no: rollNo.trim(),
           name: name.trim(),
           email: email.trim(),
+          initial_password: initialPassword.trim() || "student123",
           image_base64: snapshotB64,
         });
       }
@@ -216,6 +228,10 @@ export default function StudentDatabaseView({
     }
   };
 
+  const loadAllDbStudents = () => {
+    api.getStudents().then(setAllDbStudents).catch(() => {});
+  };
+
   const openCreateClass = () => {
     setEditingClass(null);
     setClsCode("");
@@ -225,6 +241,9 @@ export default function StudentDatabaseView({
     setClsRoom("LH-205");
     setClsSchedule("Mon-Fri · 10:00 AM - 11:00 AM");
     setClsErr("");
+    setSelectedExistingIds([]);
+    setExistingSearch("");
+    loadAllDbStudents();
     setShowClassModal(true);
   };
 
@@ -238,6 +257,9 @@ export default function StudentDatabaseView({
     setClsRoom(activeClass.room);
     setClsSchedule(activeClass.schedule);
     setClsErr("");
+    setSelectedExistingIds([]);
+    setExistingSearch("");
+    loadAllDbStudents();
     setShowClassModal(true);
   };
 
@@ -255,10 +277,17 @@ export default function StudentDatabaseView({
       };
       if (editingClass) {
         await api.updateClass(editingClass.id, payload);
+        if (selectedExistingIds.length > 0) {
+          await api.enrollExistingToClass(editingClass.id, selectedExistingIds);
+        }
         setShowClassModal(false);
+        await loadStudents();
         onStudentsChanged?.();
       } else {
-        const created = await api.createClass(payload);
+        const created = await api.createClass({
+          ...payload,
+          student_ids: selectedExistingIds,
+        });
         setShowClassModal(false);
         onStudentsChanged?.();
         setSelectedClassId(created.id);
@@ -550,6 +579,71 @@ export default function StudentDatabaseView({
                   className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
                 />
               </div>
+
+              {/* Add Existing Students from DB */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <div className="mb-2 flex items-center justify-between">
+                  <label className="text-xs font-bold text-slate-700">
+                    Add Existing Students ({selectedExistingIds.length} selected)
+                  </label>
+                  <input
+                    type="text"
+                    value={existingSearch}
+                    onChange={(e) => setExistingSearch(e.target.value)}
+                    placeholder="Filter roll or name..."
+                    className="w-36 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] focus:border-indigo-500 focus:outline-none"
+                  />
+                </div>
+                <div className="max-h-36 space-y-1.5 overflow-y-auto pr-1">
+                  {allDbStudents
+                    .filter((st) => {
+                      if (editingClass && st.class_id === editingClass.id) return false;
+                      const q = existingSearch.trim().toLowerCase();
+                      return (
+                        !q ||
+                        st.name.toLowerCase().includes(q) ||
+                        st.roll_no.toLowerCase().includes(q)
+                      );
+                    })
+                    .map((st) => {
+                      const checked = selectedExistingIds.includes(st.id);
+                      const clsObj = classes.find((c) => c.id === st.class_id);
+                      return (
+                        <label
+                          key={st.id}
+                          className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs hover:bg-indigo-50/40"
+                        >
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setSelectedExistingIds((prev) =>
+                                  prev.includes(st.id)
+                                    ? prev.filter((id) => id !== st.id)
+                                    : [...prev, st.id]
+                                )
+                              }
+                              className="h-3.5 w-3.5 accent-indigo-600"
+                            />
+                            <img
+                              src={st.photo_path}
+                              alt={st.name}
+                              className="h-6 w-6 rounded object-cover"
+                            />
+                            <span className="font-semibold text-slate-800">{st.name}</span>
+                            <span className="font-mono text-[10px] text-indigo-600">
+                              {st.roll_no}
+                            </span>
+                          </div>
+                          <span className="text-[10px] text-slate-400">
+                            {clsObj?.code || `Class #${st.class_id}`}
+                          </span>
+                        </label>
+                      );
+                    })}
+                </div>
+              </div>
               {clsErr && (
                 <p className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">
                   {clsErr}
@@ -638,17 +732,33 @@ export default function StudentDatabaseView({
                 </div>
               </div>
 
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Institutional Email
-                </label>
-                <input
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="student@campus.edu"
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
-                />
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    Institutional Email
+                  </label>
+                  <input
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="student@campus.edu"
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                  />
+                </div>
+                {!editingStudent && (
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      Initial Login Password
+                    </label>
+                    <input
+                      type="text"
+                      value={initialPassword}
+                      onChange={(e) => setInitialPassword(e.target.value)}
+                      placeholder="student123"
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
+                )}
               </div>
 
               <div>
@@ -690,6 +800,13 @@ export default function StudentDatabaseView({
 
                 {enrollMode === "upload" ? (
                   <label className="flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 p-4 text-center hover:border-indigo-400">
+                    {(filePreview || editingStudent?.photo_path) && (
+                      <img
+                        src={filePreview || editingStudent.photo_path}
+                        alt="Student preview"
+                        className="mb-2 h-20 w-20 rounded-xl border border-slate-200 object-cover"
+                      />
+                    )}
                     <Plus className="mb-1 h-5 w-5 text-indigo-600" />
                     <span className="text-xs font-semibold text-slate-700">
                       {file
@@ -702,7 +819,12 @@ export default function StudentDatabaseView({
                       type="file"
                       accept="image/*"
                       className="hidden"
-                      onChange={(e) => setFile(e.target.files?.[0] || null)}
+                      onChange={(e) => {
+                        const f = e.target.files?.[0] || null;
+                        setFile(f);
+                        if (filePreview) URL.revokeObjectURL(filePreview);
+                        setFilePreview(f ? URL.createObjectURL(f) : "");
+                      }}
                     />
                   </label>
                 ) : (

@@ -34,6 +34,23 @@ export const api = {
       body: JSON.stringify(payload),
     }).then(handleRes),
 
+  changePassword: (payload) =>
+    fetch("/api/auth/change-password", {
+      method: "POST",
+      headers: getAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(payload),
+    }).then(handleRes),
+
+  getRolePermissions: () =>
+    fetch("/api/roles/permissions", { headers: getAuthHeaders() }).then(handleRes),
+
+  updateRolePermission: (role, payload) =>
+    fetch(`/api/roles/permissions/${role}`, {
+      method: "PUT",
+      headers: getAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(payload),
+    }).then(handleRes),
+
   health: () => fetch("/api/health", { headers: getAuthHeaders() }).then(handleRes),
   getDashboard: (classId) =>
     fetch(classId ? `/api/dashboard?class_id=${classId}` : "/api/dashboard", {
@@ -83,6 +100,21 @@ export const api = {
     fetch(`/api/classes/${id}`, {
       method: "DELETE",
       headers: getAuthHeaders(),
+    }).then(handleRes),
+
+  getStudentAccounts: () =>
+    fetch("/api/students/accounts", { headers: getAuthHeaders() }).then(handleRes),
+  resetStudentPassword: (studentId, newPassword) =>
+    fetch(`/api/students/${studentId}/reset-password`, {
+      method: "POST",
+      headers: getAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ new_password: newPassword }),
+    }).then(handleRes),
+  enrollExistingToClass: (classId, studentIds) =>
+    fetch(`/api/classes/${classId}/enroll-existing`, {
+      method: "POST",
+      headers: getAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ student_ids: studentIds }),
     }).then(handleRes),
 
   // Students CRUD
@@ -138,6 +170,17 @@ export const api = {
       method: "POST",
       headers: getAuthHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify(payload),
+    }).then(handleRes),
+  saveCustomReport: (payload) =>
+    fetch("/api/attendance/save-report", {
+      method: "POST",
+      headers: getAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(payload),
+    }).then(handleRes),
+  submitSession: (id) =>
+    fetch(`/api/sessions/${id}/submit`, {
+      method: "POST",
+      headers: getAuthHeaders(),
     }).then(handleRes),
   uploadAttendance: (formData) =>
     fetch("/api/attendance/upload", {

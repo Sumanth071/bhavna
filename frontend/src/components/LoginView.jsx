@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   AlertCircle,
   Building2,
@@ -13,17 +13,26 @@ import {
 } from "lucide-react";
 import { api } from "../api";
 
+const ROLE_OPTIONS = [
+  { id: "admin", label: "Sys Admin", icon: ShieldCheck },
+  { id: "hod", label: "HOD", icon: Building2 },
+  { id: "teacher", label: "Teacher", icon: UserCheck },
+  { id: "student", label: "Student", icon: GraduationCap },
+];
+
 const DEMO_ACCOUNTS = [
   {
     role: "Admin",
+    roleKey: "admin",
     username: "admin@campus.edu",
     password: "admin123",
-    desc: "Manage classes, students, reports & system performance",
+    desc: "Manage classes, students, users, roles & system access",
     icon: ShieldCheck,
     badge: "bg-slate-900 text-white",
   },
   {
     role: "HOD",
+    roleKey: "hod",
     username: "hod@campus.edu",
     password: "hod123",
     desc: "Department attendance reports & class-wise summaries",
@@ -32,14 +41,16 @@ const DEMO_ACCOUNTS = [
   },
   {
     role: "Teacher",
+    roleKey: "teacher",
     username: "teacher@campus.edu",
     password: "teacher123",
-    desc: "Take live attendance, manage roster & session reports",
+    desc: "Take live attendance, edit & submit session reports",
     icon: UserCheck,
     badge: "bg-indigo-600 text-white",
   },
   {
     role: "Student",
+    roleKey: "student",
     username: "24CS101",
     password: "student123",
     desc: "View personal attendance record & eligibility status",
@@ -49,18 +60,24 @@ const DEMO_ACCOUNTS = [
 ];
 
 export default function LoginView({ onLoginSuccess }) {
+  const [selectedRole, setSelectedRole] = useState("teacher");
   const [username, setUsername] = useState("teacher@campus.edu");
   const [password, setPassword] = useState("teacher123");
   const [showPw, setShowPw] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
+  const [rolePerms, setRolePerms] = useState({});
 
-  const performLogin = async (u, p) => {
+  useEffect(() => {
+    api.getRolePermissions().then(setRolePerms).catch(() => {});
+  }, []);
+
+  const performLogin = async (u, p, r = selectedRole) => {
     setErrorMsg("");
     setLoading(true);
     try {
-      const res = await api.login({ username: u, password: p });
-      onLoginSuccess(res.user);
+      const res = await api.login({ username: u, password: p, role: r });
+      onLoginSuccess(res.user, res.role_permissions);
     } catch (err) {
       setErrorMsg(err.message);
     } finally {
@@ -70,7 +87,7 @@ export default function LoginView({ onLoginSuccess }) {
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    performLogin(username, password);
+    performLogin(username, password, selectedRole);
   };
 
   return (
@@ -138,13 +155,53 @@ export default function LoginView({ onLoginSuccess }) {
         {/* Right Sign-In Form + Quick Role Selection */}
         <div className="flex flex-col justify-center p-8 lg:col-span-7">
           <div>
-            <h2 className="text-xl font-bold text-slate-900">Sign in to your account</h2>
+            <h2 className="text-xl font-bold text-slate-900">Role-Based Sign In</h2>
             <p className="mt-1 text-xs text-slate-500">
-              Use your institutional credentials or select a role for quick access
+              Select your assigned role and sign in with your institutional credentials
             </p>
           </div>
 
-          <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+          {/* Role Selector */}
+          <div className="mt-4">
+            <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+              Select Role *
+            </label>
+            <div className="grid grid-cols-4 gap-2 rounded-xl bg-slate-100 p-1">
+              {ROLE_OPTIONS.map((ro) => {
+                const Icon = ro.icon;
+                const isDisabled = rolePerms[ro.id]?.is_enabled === false;
+                const active = selectedRole === ro.id;
+                return (
+                  <button
+                    key={ro.id}
+                    type="button"
+                    disabled={isDisabled}
+                    onClick={() => {
+                      setSelectedRole(ro.id);
+                      setErrorMsg("");
+                    }}
+                    className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-bold transition ${
+                      isDisabled
+                        ? "cursor-not-allowed text-slate-400 opacity-50"
+                        : active
+                        ? "bg-white text-indigo-700 shadow-sm"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    <span>{ro.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+            {rolePerms[selectedRole]?.is_enabled === false && (
+              <p className="mt-1.5 text-[11px] font-semibold text-rose-600">
+                This role is currently disabled by System Administrator.
+              </p>
+            )}
+          </div>
+
+          <form onSubmit={handleSubmit} className="mt-4 space-y-4">
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
                 <label className="mb-1.5 block text-xs font-semibold text-slate-700">
@@ -212,16 +269,23 @@ export default function LoginView({ onLoginSuccess }) {
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {DEMO_ACCOUNTS.map((acc) => {
                 const Icon = acc.icon;
+                const isDisabled = rolePerms[acc.roleKey]?.is_enabled === false;
                 return (
                   <button
                     key={acc.username}
                     type="button"
+                    disabled={isDisabled}
                     onClick={() => {
+                      setSelectedRole(acc.roleKey);
                       setUsername(acc.username);
                       setPassword(acc.password);
-                      performLogin(acc.username, acc.password);
+                      performLogin(acc.username, acc.password, acc.roleKey);
                     }}
-                    className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-left transition hover:border-indigo-300 hover:bg-indigo-50/40"
+                    className={`flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-left transition ${
+                      isDisabled
+                        ? "cursor-not-allowed opacity-50"
+                        : "hover:border-indigo-300 hover:bg-indigo-50/40"
+                    }`}
                   >
                     <span
                       className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${acc.badge}`}

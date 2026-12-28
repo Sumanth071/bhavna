@@ -2,10 +2,12 @@ import { useEffect, useMemo, useState } from "react";
 import {
   Check,
   Download,
+  Lock,
   Minus,
   Printer,
   RefreshCw,
   Search,
+  ShieldCheck,
   Trash2,
   UserCheck,
   UserX,
@@ -27,7 +29,10 @@ export default function AttendanceRegisterView({
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
 
-  const canOverride = role === "teacher" || role === "admin";
+  const canOverride =
+    (role === "teacher" || role === "admin") && detail?.is_submitted !== 1;
+  const canManageSession = role === "teacher" || role === "admin";
+  const isLocked = detail?.is_submitted === 1;
 
   const loadSessions = async () => {
     try {
@@ -84,6 +89,23 @@ export default function AttendanceRegisterView({
       setActiveSessionId(null);
       await loadSessions();
       onSessionDeleted?.();
+    } catch (err) {
+      alert(err.message);
+    }
+  };
+
+  const handleSubmitReport = async () => {
+    if (!detail) return;
+    if (
+      !window.confirm(
+        "Submit and lock this attendance report? Once submitted, no further changes can be made and the report will become read-only."
+      )
+    )
+      return;
+    try {
+      const updated = await api.submitSession(detail.id);
+      setDetail(updated);
+      loadSessions();
     } catch (err) {
       alert(err.message);
     }
@@ -179,18 +201,41 @@ export default function AttendanceRegisterView({
               <Download className="h-4 w-4" />
               Export CSV
             </a>
-            {canOverride && (
-              <button
-                onClick={handleDeleteSession}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                Delete
-              </button>
+            {canManageSession && !isLocked && (
+              <>
+                <button
+                  onClick={handleSubmitReport}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-emerald-700"
+                >
+                  <Lock className="h-3.5 w-3.5" />
+                  Submit Report
+                </button>
+                <button
+                  onClick={handleDeleteSession}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Delete
+                </button>
+              </>
             )}
           </div>
         )}
       </div>
+
+      {detail && isLocked && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 px-5 py-3 text-xs font-semibold text-emerald-800">
+          <span className="flex items-center gap-2">
+            <ShieldCheck className="h-4 w-4 text-emerald-600" />
+            Submitted & Locked (Read-Only) — No further edits can be made to this report.
+          </span>
+          {detail.submitted_at && (
+            <span className="font-mono text-[11px] text-emerald-700">
+              Submitted: {new Date(detail.submitted_at).toLocaleString()}
+            </span>
+          )}
+        </div>
+      )}
 
       {!detail && !loading && (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center">

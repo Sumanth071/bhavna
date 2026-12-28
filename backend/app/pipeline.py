@@ -61,6 +61,8 @@ def enroll_student_from_image(
     img_bgr: np.ndarray,
     is_demo: int = 0,
     extract_vgg: bool = True,
+    initial_password: Optional[str] = None,
+    student_id: Optional[int] = None,
 ) -> Dict[str, Any]:
     """
     Detects the primary face in the enrollment image, aligns perspective,
@@ -82,6 +84,7 @@ def enroll_student_from_image(
     student_folder = STUDENTS_DIR / f"class_{class_id}" / roll_no.replace(" ", "_")
     student_folder.mkdir(parents=True, exist_ok=True)
 
+    ver = int(time.time() * 1000)
     orig_path = student_folder / "original.jpg"
     cv2.imwrite(str(orig_path), aligned, [cv2.IMWRITE_JPEG_QUALITY, 94])
 
@@ -92,7 +95,7 @@ def enroll_student_from_image(
         aug_path = student_folder / f"aug_{label}.jpg"
         cv2.imwrite(str(aug_path), aug_img, [cv2.IMWRITE_JPEG_QUALITY, 90])
         aug_crops.append(aug_img)
-        aug_urls.append(_rel_media_path(aug_path))
+        aug_urls.append(f"{_rel_media_path(aug_path)}?v={ver}")
 
     resnet_embs, _ = extractor.extract_batch(aug_crops, model_type="resnet50")
     vgg_embs_list: List[List[float]] = []
@@ -100,18 +103,36 @@ def enroll_student_from_image(
         vgg_embs, _ = extractor.extract_batch(aug_crops, model_type="vgg16")
         vgg_embs_list = vgg_embs.tolist()
 
-    student_id = db.upsert_student(
+    photo_url = f"{_rel_media_path(orig_path)}?v={ver}"
+
+    if student_id is not None:
+        updated = db.update_student_with_image(
+            student_id=student_id,
+            class_id=class_id,
+            roll_no=roll_no,
+            name=name,
+            email=email,
+            photo_path=photo_url,
+            augmented_paths=aug_urls,
+            resnet_embeddings=resnet_embs.tolist(),
+            vgg_embeddings=vgg_embs_list,
+        )
+        if updated:
+            return updated
+
+    new_id = db.upsert_student(
         class_id=class_id,
         roll_no=roll_no,
         name=name,
         email=email,
-        photo_path=_rel_media_path(orig_path),
+        photo_path=photo_url,
         augmented_paths=aug_urls,
         resnet_embeddings=resnet_embs.tolist(),
         vgg_embeddings=vgg_embs_list,
         is_demo=is_demo,
+        initial_password=initial_password,
     )
-    return db.get_student(student_id)
+    return db.get_student(new_id)
 
 
 def ensure_student_model_embeddings(
@@ -130,7 +151,8 @@ def ensure_student_model_embeddings(
         if needs_vgg and st.get("augmented_paths"):
             crops: List[np.ndarray] = []
             for url in st["augmented_paths"]:
-                rel = url.replace("/media/", "", 1)
+                clean_url = url.split("?", 1)[0]
+                rel = clean_url.replace("/media/", "", 1)
                 p = STUDENTS_DIR.parent / rel
                 if p.exists():
                     img = cv2.imread(str(p))
@@ -226,6 +248,87 @@ def analyze_single_frame(
         "annotated_url": ann_url,
         "detections": detections,
     }
+
+
+def save_custom_report_session(
+    class_id: int,
+    frames_bgr: List[np.ndarray],
+    title: str,
+    model_type: str = "resnet50",
+    use_pca: bool = True,
+    threshold: float = DEFAULT_THRESHOLD,
+    min_intervals: int = 1,
+    custom_statuses: Optional[Dict[int, Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """
+    Saves a live-camera generated & teacher-edited attendance report to the database.
+    If frames_bgr is provided, runs frame analysis for audit trail, then applies
+    the teacher's edited Present/Absent statuses.
+    """
+    students = db.list_students(class_id)
+    if not students:
+        raise ValueError("No students enrolled in this class yet.")
+
+    if frames_bgr:
+        detail = run_multi_interval_session(
+            class_id=class_id,
+            frames_bgr=frames_bgr,
+            title=title,
+            model_type=model_type,
+            use_pca=use_pca,
+            threshold=threshold,
+            min_intervals=min_intervals,
+            source_mode="webcam",
+        )
+        session_id = detail["id"]
+    else:
+        session_id = db.create_session(
+            class_id=class_id,
+            title=title,
+            model_type=model_type,
+            use_pca=use_pca,
+            threshold=threshold,
+            intervals_total=1,
+            min_intervals=1,
+            source_mode="webcam",
+        )
+        records_payload = [
+            {
+                "student_id": int(st["id"]),
+                "intervals_matched": 0,
+                "total_intervals": 1,
+                "interval_hits": [False],
+                "max_similarity": 0.0,
+                "avg_similarity": 0.0,
+                "status": "Absent",
+            }
+            for st in students
+        ]
+        db.finalize_session(
+            session_id=session_id,
+            avg_inference_ms=0.0,
+            pca_components=0,
+            pca_variance=0.0,
+            records=records_payload,
+        )
+
+    if custom_statuses:
+        now = db.utc_now()
+        with db.get_conn() as conn:
+            for sid_str, info in custom_statuses.items():
+                sid = int(sid_str)
+                new_status = info.get("status", "Absent")
+                manual = 1 if info.get("manual_override") else 0
+                conn.execute(
+                    """
+                    UPDATE attendance_records
+                    SET status = ?, manual_override = ?, updated_at = ?
+                    WHERE session_id = ? AND student_id = ?
+                    """,
+                    (new_status, manual, now, session_id, sid),
+                )
+
+    return db.get_session_detail(session_id)
 
 
 def run_multi_interval_session(

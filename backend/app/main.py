@@ -1,7 +1,7 @@
 import csv
 import io
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 import cv2
 from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
@@ -32,6 +32,7 @@ from .pipeline import (
     ensure_student_model_embeddings,
     extract_video_intervals,
     run_multi_interval_session,
+    save_custom_report_session,
 )
 
 app = FastAPI(
@@ -94,6 +95,7 @@ class EnrollBase64Request(BaseModel):
     name: str
     email: str = ""
     image_base64: str
+    initial_password: str = "student123"
 
 
 class CreateClassRequest(BaseModel):
@@ -103,11 +105,46 @@ class CreateClassRequest(BaseModel):
     faculty: str
     room: str = "CCTV-LH-101"
     schedule: str = "Mon-Fri · 10:00 AM - 11:00 AM"
+    student_ids: Optional[List[int]] = None
+
+
+class EnrollExistingRequest(BaseModel):
+    student_ids: List[int]
 
 
 class LoginRequest(BaseModel):
     username: str
     password: str
+    role: Optional[str] = None
+
+
+class ChangePasswordRequest(BaseModel):
+    username: str
+    role: str
+    student_id: Optional[int] = None
+    current_password: str
+    new_password: str
+
+
+class ResetStudentPasswordRequest(BaseModel):
+    new_password: str
+
+
+class RolePermissionUpdateRequest(BaseModel):
+    is_enabled: bool
+    allowed_tabs: List[str]
+    can_change_password: bool
+
+
+class SaveReportRequest(BaseModel):
+    class_id: int = 1
+    title: str
+    frames_base64: List[str] = []
+    model_type: str = "resnet50"
+    use_pca: bool = True
+    threshold: float = DEFAULT_THRESHOLD
+    min_intervals: int = 1
+    custom_statuses: Dict[str, Dict[str, Any]] = {}
 
 
 class UserCreateRequest(BaseModel):
@@ -144,13 +181,53 @@ def _require_role(x_user_role: Optional[str], allowed: tuple) -> None:
 
 @app.post("/api/auth/login")
 def api_login(req: LoginRequest) -> dict:
-    user = db.authenticate_user(req.username, req.password)
-    if not user:
-        raise HTTPException(
-            status_code=401,
-            detail="Invalid credentials. Check your email/roll number and password.",
+    try:
+        user = db.authenticate_user(req.username, req.password, expected_role=req.role)
+        perms = db.get_role_permissions()
+        return {"user": user, "role_permissions": perms.get(user["role"], {})}
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=401, detail=str(exc))
+
+
+@app.post("/api/auth/change-password")
+def api_change_password(req: ChangePasswordRequest) -> dict:
+    try:
+        db.change_user_password(
+            username=req.username,
+            role=req.role,
+            current_password=req.current_password,
+            new_password=req.new_password,
+            student_id=req.student_id,
         )
-    return {"user": user}
+        return {"updated": True}
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/roles/permissions")
+def api_get_role_permissions() -> dict:
+    return db.get_role_permissions()
+
+
+@app.put("/api/roles/permissions/{role_name}")
+def api_update_role_permission(
+    role_name: str,
+    req: RolePermissionUpdateRequest,
+    x_user_role: Optional[str] = Header(default=None),
+) -> dict:
+    _require_role(x_user_role, ("admin",))
+    if role_name not in ("admin", "hod", "teacher", "student"):
+        raise HTTPException(status_code=400, detail="Invalid role name")
+    return db.update_role_permission(
+        role=role_name,
+        is_enabled=req.is_enabled,
+        allowed_tabs=req.allowed_tabs,
+        can_change_password=req.can_change_password,
+    )
 
 
 @app.get("/api/health")
@@ -184,7 +261,7 @@ def api_create_class(
 ) -> dict:
     _require_role(x_user_role, ("admin",))
     try:
-        return db.create_class(
+        cls = db.create_class(
             code=req.code,
             name=req.name,
             department=req.department,
@@ -192,8 +269,24 @@ def api_create_class(
             room=req.room,
             schedule=req.schedule,
         )
+        if req.student_ids:
+            db.enroll_existing_students_to_class(cls["id"], req.student_ids)
+        return cls
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Could not create class: {exc}")
+
+
+@app.post("/api/classes/{class_id}/enroll-existing")
+def api_enroll_existing_to_class(
+    class_id: int,
+    req: EnrollExistingRequest,
+    x_user_role: Optional[str] = Header(default=None),
+) -> dict:
+    _require_role(x_user_role, ("admin",))
+    if not db.get_class(class_id):
+        raise HTTPException(status_code=404, detail="Class not found")
+    added = db.enroll_existing_students_to_class(class_id, req.student_ids)
+    return {"added": added, "class_id": class_id}
 
 
 @app.put("/api/classes/{class_id}")
@@ -292,6 +385,30 @@ def api_delete_user(
     return {"deleted": True, "id": user_id}
 
 
+@app.get("/api/students/accounts")
+def api_list_student_accounts(
+    x_user_role: Optional[str] = Header(default=None),
+) -> list:
+    _require_role(x_user_role, ("admin",))
+    return db.list_student_accounts()
+
+
+@app.post("/api/students/{student_id}/reset-password")
+def api_reset_student_password(
+    student_id: int,
+    req: ResetStudentPasswordRequest,
+    x_user_role: Optional[str] = Header(default=None),
+) -> dict:
+    _require_role(x_user_role, ("admin",))
+    try:
+        ok = db.reset_student_password(student_id, req.new_password)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if not ok:
+        raise HTTPException(status_code=404, detail="Student not found")
+    return {"reset": True, "student_id": student_id}
+
+
 @app.get("/api/students/{student_id}/attendance")
 def api_student_attendance(student_id: int) -> dict:
     data = db.get_student_attendance_history(student_id)
@@ -331,6 +448,7 @@ async def api_enroll_student_upload(
     roll_no: str = Form(...),
     name: str = Form(...),
     email: str = Form(""),
+    initial_password: str = Form("student123"),
     file: UploadFile = File(...),
 ) -> dict:
     raw = await file.read()
@@ -343,6 +461,7 @@ async def api_enroll_student_upload(
         img_bgr=img,
         is_demo=0,
         extract_vgg=False,
+        initial_password=initial_password,
     )
     return {
         "id": st["id"],
@@ -367,6 +486,7 @@ def api_enroll_student_webcam(req: EnrollBase64Request) -> dict:
         img_bgr=img,
         is_demo=0,
         extract_vgg=False,
+        initial_password=req.initial_password,
     )
     return {
         "id": st["id"],
@@ -401,10 +521,8 @@ def api_update_student(
             img_bgr=img,
             is_demo=existing.get("is_demo", 0),
             extract_vgg=False,
+            student_id=student_id,
         )
-        # If roll_no/class changed and upsert created a new row, keep existing clean
-        if st["id"] != student_id:
-            db.delete_student(student_id)
         return {
             "id": st["id"],
             "class_id": st["class_id"],
@@ -513,6 +631,28 @@ def api_webcam_session(req: WebcamSessionRequest) -> dict:
         min_intervals=req.min_intervals,
         source_mode="webcam",
     )
+
+
+@app.post("/api/attendance/save-report")
+def api_save_custom_report(
+    req: SaveReportRequest,
+    x_user_role: Optional[str] = Header(default=None),
+) -> dict:
+    _require_role(x_user_role, ("admin", "teacher"))
+    frames = [decode_base64_image(b64) for b64 in req.frames_base64] if req.frames_base64 else []
+    try:
+        return save_custom_report_session(
+            class_id=req.class_id,
+            frames_bgr=frames,
+            title=req.title,
+            model_type=req.model_type,
+            use_pca=req.use_pca,
+            threshold=req.threshold,
+            min_intervals=req.min_intervals,
+            custom_statuses=req.custom_statuses,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.post("/api/attendance/upload")
@@ -674,12 +814,28 @@ def api_export_session_csv(session_id: int):
     )
 
 
+@app.post("/api/sessions/{session_id}/submit")
+def api_submit_session(
+    session_id: int,
+    x_user_role: Optional[str] = Header(default=None),
+) -> dict:
+    _require_role(x_user_role, ("admin", "teacher"))
+    submitted_by = x_user_role or "teacher"
+    detail = db.submit_session(session_id, submitted_by=submitted_by)
+    if not detail:
+        raise HTTPException(status_code=404, detail="Session not found")
+    return detail
+
+
 @app.delete("/api/sessions/{session_id}")
 def api_delete_session(
     session_id: int, x_user_role: Optional[str] = Header(default=None)
 ) -> dict:
     _require_role(x_user_role, ("admin", "teacher"))
-    ok = db.delete_session(session_id)
+    try:
+        ok = db.delete_session(session_id)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
     if not ok:
         raise HTTPException(status_code=404, detail="Session not found")
     return {"deleted": True, "id": session_id}
@@ -694,7 +850,10 @@ def api_override_attendance(
     _require_role(x_user_role, ("admin", "teacher"))
     if req.status not in ("Present", "Absent"):
         raise HTTPException(status_code=400, detail="Status must be Present or Absent")
-    updated = db.toggle_attendance_override(record_id, req.status)
+    try:
+        updated = db.toggle_attendance_override(record_id, req.status)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
     if not updated:
         raise HTTPException(status_code=404, detail="Record not found")
     return updated
